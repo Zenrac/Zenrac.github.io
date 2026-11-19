@@ -138,6 +138,7 @@ const COLOR_NAME_MAP = {
 	'Turquoise': 'Froslame',
 	'Orange': 'Atlas'
 };
+let colorIdentityPrompted = false;
 
 const MAX_NAME_LEN = 200;
 const DEFAULT_TIERS = ['S','A','B','C','D'];
@@ -381,6 +382,34 @@ function countColorUsage(color) {
         if (colors.includes(color)) count++;
     });
     return count;
+}
+
+function maybePromptForColorIdentity() {
+    if (colorIdentityPrompted) return;
+
+    const unusedColors = COLOR_LIST.filter(color => countColorUsage(color) === 0);
+    if (unusedColors.length !== 1) return;
+
+    const name = COLOR_NAME_MAP[unusedColors[0]];
+    if (!name) return;
+
+    const titleLabel = document.getElementById('title-label');
+    if (titleLabel?.innerText.trim().includes(name)) {
+        colorIdentityPrompted = true;
+        return;
+    }
+
+    colorIdentityPrompted = true;
+    Swal.fire({
+        title: `Are you ${name} ?`,
+        showCancelButton: true,
+        confirmButtonText: 'Yes, how did you know?',
+        cancelButtonText: 'Nope'
+    }).then(result => {
+        if (result.isConfirmed) {
+            if (titleLabel) titleLabel.innerText = name;
+        }
+    });
 }
 
 function buildYoutubeSearchType(title, tierListType, suffixNumber = "", badgeText = "") {
@@ -754,6 +783,7 @@ function openColorSelector(container) {
         }
 
 		refreshTierListStyle();
+        maybePromptForColorIdentity();
     });
 }
 
