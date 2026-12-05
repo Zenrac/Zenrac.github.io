@@ -442,18 +442,11 @@ window.dataTierlists["Fall 2026"] = [
     "op": 1
   },
   {
-    "title": "Mazenchu",
-    "img": "https://cdn.myanimelist.net/images/anime/1929/160087.jpg",
-    "url": "https://myanimelist.net/anime/65007/Mazenchu",
-    "opening_video": "https://files.catbox.moe/347omc.mp4",
-    "op": 1
-  },
-  {
     "title": "Gelpiyo 2nd Season",
     "img": "https://cdn.myanimelist.net/images/anime/1471/160975.jpg",
     "url": "https://myanimelist.net/anime/65409/Gelpiyo_2nd_Season",
-    "opening_video": "https://files.catbox.moe/ujnpb4.mp4",
-    "ending_video": "https://files.catbox.moe/18gm5g.mp4"
+    "ending_video": "https://files.catbox.moe/18gm5g.mp4",
+    "ed": 1
   },
   {
     "title": "Tsuihou sareta Tensei Juukishi wa Game Chishiki de Musou suru",

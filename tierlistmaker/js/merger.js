@@ -92,6 +92,8 @@ function processFiles() {
                             Object.keys(item.positions).forEach(user => userSet.add(user));
                         }
                         const meta = { title: item.title };
+                        if (item.id !== undefined) meta.id = item.id;
+                        if (item.url !== undefined) meta.url = item.url;
                         if (item.op !== undefined) meta.op = item.op;
                         if (item.ed !== undefined) meta.ed = item.ed;
                         imageMetaMap[item.imgId] = meta;
@@ -152,7 +154,7 @@ function processFiles() {
     let allData = [];
     let filesProcessed = 0;
 
-    for (let file of files) {
+    Array.from(files).forEach((file, fileIndex) => {
         const reader = new FileReader();
         reader.onload = function(event) {
             try {
@@ -163,6 +165,8 @@ function processFiles() {
                     jsonData.forEach(item => {
                         colorMap[item.imgId] = item.colors || [];
                         const meta = { title: item.title };
+                        if (item.id !== undefined) meta.id = item.id;
+                        if (item.url !== undefined) meta.url = item.url;
                         if (item.op !== undefined) meta.op = item.op;
                         if (item.ed !== undefined) meta.ed = item.ed;
                         imageMetaMap[item.imgId] = meta;
@@ -181,7 +185,7 @@ function processFiles() {
                     };
                 }
 
-                allData.push(jsonData);
+                allData[fileIndex] = jsonData;
                 filesProcessed++;
 
                 if (filesProcessed === files.length) {
@@ -193,7 +197,7 @@ function processFiles() {
             }
         };
         reader.readAsText(file);
-    }
+    });
 }
 
 function showTable() {
@@ -418,17 +422,17 @@ function prepare_export_details() {
         });
         const animeObj = detectAnime(result.imgId);
         const meta = imageMetaMap[result.imgId] || {};
-        let url = animeObj?.url || '';
-        let id = '';
+        let url = meta.url || animeObj?.url || '';
+        let id = meta.id || '';
         let op = Object.prototype.hasOwnProperty.call(meta, 'op') ? meta.op : animeObj?.op;
         let ed = Object.prototype.hasOwnProperty.call(meta, 'ed') ? meta.ed : animeObj?.ed;
-        if (url) {
+        if (!id && url) {
             const match = url.match(/anime\/(\d+)/);
             if (match) id = match[1];
         }
         const rankIndex = Math.floor(index / imagesPerRank);
         const row = alphabet[rankIndex] || `Rank${rankIndex + 1}`;
-        const detail = { imgId: result.imgId, id, url, row, rank: index + 1, average: result.averagePosition, positions: positionsByFile, colors: colorsByFile, title: animeObj?.title || '' };
+        const detail = { imgId: result.imgId, id, url, row, rank: index + 1, average: result.averagePosition, positions: positionsByFile, colors: colorsByFile, title: meta.title || animeObj?.title || '' };
         if (op !== 1) detail.op = op;
         if (ed !== 1) detail.ed = ed;
         return detail;

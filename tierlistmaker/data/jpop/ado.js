@@ -1,6 +1,9 @@
 window.dataTierlistsJpop = window.dataTierlistsJpop || {};
 window.dataTierlistsJpop["Ado"] = [
   // originals
+  { "title": "Shinka", "id": "Kd8gn8lqXqk", "type": "original" },
+  { "title": "Patient A", "id": "JO66tA5Yngs", "type": "original" },
+  { "title": "Raven Sky", "id": "7DBSMzbPQzc", "type": "original" },
   { "title": "DND", "id": "__qvPGatwus", "type": "original" },
   { "title": "Suki de Ite", "id": "iTNwVheLpj8", "type": "original" },
   { "title": "Monstruo", "id": "4IKHox-DKrM", "type": "original" },
@@ -58,6 +61,9 @@ window.dataTierlistsJpop["Ado"] = [
   { "title": "Usseewa", "id": "Qp3b-RXtz4w", "type": "original" },
 
   // covers & collab/feat
+  { "title": "BRAIN", "id": "wodpaLwL7II" },
+  { "title": "And July", "id": "BcjqWNViVU0" },
+  { "title": "Fairytale", "id": "MhViuFoLkbs" },
   { "title": "unravel", "id": "eZuDklxsaRg" },
   { "title": "God-ish", "id": "7i_nc5GGIsI" },
   { "title": "Crime and Punishment", "id": "x1UsJ2Znjk0" },

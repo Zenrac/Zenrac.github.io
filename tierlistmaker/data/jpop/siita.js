@@ -1,5 +1,6 @@
 window.dataTierlistsJpop = window.dataTierlistsJpop || {};
 window.dataTierlistsJpop["Phantom Siita"] = [
+  { "title": "Sweet Pea", "id": "P7nWytByzug", "type": "original" },
   { "title": "Ningyohime no Uta", "id": "Z-N0frXwQE4", "type": "original" },
   { "title": "Horror Queen", "id": "X7Ht9CULonY", "type": "original" },
   { "title": "Mou Ii Kai?", "id": "kGe-sxrAJIw", "type": "original" },

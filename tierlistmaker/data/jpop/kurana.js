@@ -1,6 +1,8 @@
 window.dataTierlistsJpop = window.dataTierlistsJpop || {};
 window.dataTierlistsJpop["9Lana"] = [
 
+  { "title": "Brave the unknown -", "id": "5UAeVyBuxnA", "type": "original" },
+  { "title": "Rasen (Acoustic Ver.)", "id": "y5Wi5kOiGAQ", "type": "original" },
   { "title": "Rasen", "id": "5mUkMs-jE6c", "type": "original" },
   { "title": "BLUE MOON", "id": "iGRxE549f7I", "type": "original" },
   { "title": "DYNA MIND", "id": "E3g5nfvcx58", "type": "original" },
