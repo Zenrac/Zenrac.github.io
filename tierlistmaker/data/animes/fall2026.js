@@ -662,5 +662,12 @@ window.dataTierlists["Fall 2026"] = [
     "url": "https://myanimelist.net/anime/63382/Kyouran_Reijou_Nia_Liston__Byoujaku_Reijou_ni_Tensei_shita_Kamigoroshi_no_Bujin_no_Karei_Naru_Musouroku",
     "opening_video": "https://files.catbox.moe/tl6lyu.mp4",
     "op": "EP3"
-  }
+  },
+  {
+    "title": "Oneechan Gokko",
+    "img": "https://cdn.myanimelist.net/images/anime/1372/155197.jpg",
+    "url": "https://myanimelist.net/anime/63396/Oneechan_Gokko",
+    "opening_video": "https://files.catbox.moe/32h5r2.mp4",
+    "op": "EP2"
+  },
 ];
