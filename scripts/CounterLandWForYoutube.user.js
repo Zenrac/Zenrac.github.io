@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Live Chat W/L Counter
 // @namespace    http://tampermonkey.net/
-// @version      1.3
+// @version      1.4
 // @description  Counts W and L in YTB chat with a reset button
 // @author       Zenrac
 // @match        https://www.youtube.com/live_chat?*
@@ -10,11 +10,15 @@
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=youtube.com
 // ==/UserScript==
 
-(function() {
+(function () {
   'use strict';
 
   let wCount = 0;
   let lCount = 0;
+
+  // IDs des messages déjà comptés (YouTube recycle les éléments DOM,
+  // donc on se base sur l'id du message et non sur un flag posé sur l'élément)
+  const seenIds = new Set();
 
   const container = document.createElement('div');
   Object.assign(container.style, {
@@ -38,7 +42,7 @@
   });
 
   const counterDisplay = document.createElement('div');
-  counterDisplay.textContent = `W: 0 | L: 0`;
+  counterDisplay.textContent = 'W: 0 | L: 0';
 
   const resetBtn = document.createElement('button');
   resetBtn.textContent = 'Reset';
@@ -54,16 +58,21 @@
     userSelect: 'none',
   });
 
+  const updateDisplay = () => {
+    counterDisplay.textContent = `W: ${wCount} | L: ${lCount}`;
+  };
+
   resetBtn.addEventListener('click', () => {
     wCount = 0;
     lCount = 0;
-    counterDisplay.textContent = `W: 0 | L: 0`;
+    updateDisplay();
   });
 
   container.appendChild(counterDisplay);
   container.appendChild(resetBtn);
   document.body.appendChild(container);
 
+  // ---------- Drag & drop ----------
   let isDragging = false;
   let offsetX = 0;
   let offsetY = 0;
@@ -71,10 +80,10 @@
   container.addEventListener('mousedown', e => {
     if (e.target === resetBtn) return;
     isDragging = true;
-    offsetX = e.clientX - container.getBoundingClientRect().left;
-    offsetY = e.clientY - container.getBoundingClientRect().top;
-    container.style.cursor = 'grabbing';
     const rect = container.getBoundingClientRect();
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
+    container.style.cursor = 'grabbing';
     container.style.left = rect.left + 'px';
     container.style.top = rect.top + 'px';
     container.style.transform = 'none';
@@ -105,35 +114,60 @@
     container.style.bottom = 'auto';
   });
 
+  // ---------- Comptage ----------
+  const MSG_TAG = 'yt-live-chat-text-message-renderer';
+
   const countMessage = el => {
-    if (el.dataset.counted) return;
-    el.dataset.counted = 'true';
+    const id = el.id;
+    if (!id || seenIds.has(id)) return;
+
     const textEl = el.querySelector('#message');
     if (!textEl) return;
-    const text = textEl.textContent.toLowerCase();
-    const words = text.split(/\s+/);
-    const hasW = words.some(word => /^[w]+$/i.test(word));
-    const hasL = words.some(word => /^[l]+$/i.test(word));
+
+    const raw = textEl.textContent.trim();
+    if (!raw) return; // texte pas encore rendu : on réessaiera à la prochaine mutation
+
+    seenIds.add(id);
+    if (seenIds.size > 5000) seenIds.clear(); // évite une croissance infinie
+
+    const words = raw.toLowerCase().split(/\s+/);
+    const hasW = words.some(w => /^w+$/.test(w));
+    const hasL = words.some(w => /^l+$/.test(w));
+
     if (hasW) {
-      wCount += 1;
-      counterDisplay.textContent = `W: ${wCount} | L: ${lCount}`;
-      el.style.backgroundColor = 'rgba(0,255,0,0.2)';
+      wCount++;
+      el.style.setProperty('background-color', 'rgba(0,255,0,0.2)', 'important');
     } else if (hasL) {
-      lCount += 1;
-      counterDisplay.textContent = `W: ${wCount} | L: ${lCount}`;
-      el.style.backgroundColor = 'rgba(255,0,0,0.2)';
+      lCount++;
+      el.style.setProperty('background-color', 'rgba(255,0,0,0.2)', 'important');
+    } else {
+      return;
     }
+    updateDisplay();
   };
 
   const mutationHandler = mutations => {
     for (const mutation of mutations) {
+      // Le texte du message peut arriver après l'insertion de l'élément
+      if (mutation.type === 'characterData') {
+        const el = mutation.target.parentElement?.closest(MSG_TAG);
+        if (el) countMessage(el);
+        continue;
+      }
+
       for (const node of mutation.addedNodes) {
-        if (node.nodeType === 1) {
-          if (node.tagName.toLowerCase() === 'yt-live-chat-text-message-renderer') {
-            countMessage(node);
-          } else {
-            node.querySelectorAll('yt-live-chat-text-message-renderer').forEach(countMessage);
-          }
+        if (node.nodeType !== 1) {
+          // Nœud texte ajouté dans un message déjà présent
+          const el = node.parentElement?.closest?.(MSG_TAG);
+          if (el) countMessage(el);
+          continue;
+        }
+        if (node.tagName.toLowerCase() === MSG_TAG) {
+          countMessage(node);
+        } else {
+          const parentMsg = node.closest?.(MSG_TAG);
+          if (parentMsg) countMessage(parentMsg);
+          node.querySelectorAll?.(MSG_TAG).forEach(countMessage);
         }
       }
     }
@@ -142,12 +176,18 @@
   const waitForItems = () => {
     const items = document.querySelector('#items');
     if (items) {
-      new MutationObserver(mutationHandler).observe(items, { childList: true, subtree: true });
+      // Messages déjà affichés au chargement du script
+      items.querySelectorAll(MSG_TAG).forEach(countMessage);
+
+      new MutationObserver(mutationHandler).observe(items, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
     } else {
       setTimeout(waitForItems, 500);
     }
   };
 
   waitForItems();
-
 })();
