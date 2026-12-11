@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Live Chat W/L Counter
 // @namespace    http://tampermonkey.net/
-// @version      1.4
-// @description  Counts W and L in YTB chat with a reset button
+// @version      1.5
+// @description  Counts W, L and AI/IA/slop in YTB chat with a reset button
 // @author       Zenrac
 // @match        https://www.youtube.com/live_chat?*
 // @grant        none
@@ -15,9 +15,8 @@
 
   let wCount = 0;
   let lCount = 0;
+  let aiCount = 0;
 
-  // IDs des messages déjà comptés (YouTube recycle les éléments DOM,
-  // donc on se base sur l'id du message et non sur un flag posé sur l'élément)
   const seenIds = new Set();
 
   const container = document.createElement('div');
@@ -42,7 +41,6 @@
   });
 
   const counterDisplay = document.createElement('div');
-  counterDisplay.textContent = 'W: 0 | L: 0';
 
   const resetBtn = document.createElement('button');
   resetBtn.textContent = 'Reset';
@@ -59,12 +57,14 @@
   });
 
   const updateDisplay = () => {
-    counterDisplay.textContent = `W: ${wCount} | L: ${lCount}`;
+    counterDisplay.textContent = `W: ${wCount} | L: ${lCount} | AI: ${aiCount}`;
   };
+  updateDisplay();
 
   resetBtn.addEventListener('click', () => {
     wCount = 0;
     lCount = 0;
+    aiCount = 0;
     updateDisplay();
   });
 
@@ -72,7 +72,6 @@
   container.appendChild(resetBtn);
   document.body.appendChild(container);
 
-  // ---------- Drag & drop ----------
   let isDragging = false;
   let offsetX = 0;
   let offsetY = 0;
@@ -114,8 +113,9 @@
     container.style.bottom = 'auto';
   });
 
-  // ---------- Comptage ----------
   const MSG_TAG = 'yt-live-chat-text-message-renderer';
+
+  const AI_WORDS = new Set(['ai', 'ia', 'slop']);
 
   const countMessage = el => {
     const id = el.id;
@@ -125,30 +125,46 @@
     if (!textEl) return;
 
     const raw = textEl.textContent.trim();
-    if (!raw) return; // texte pas encore rendu : on réessaiera à la prochaine mutation
+    if (!raw) return;
 
     seenIds.add(id);
-    if (seenIds.size > 5000) seenIds.clear(); // évite une croissance infinie
+    if (seenIds.size > 5000) seenIds.clear();
 
-    const words = raw.toLowerCase().split(/\s+/);
+    const lower = raw.toLowerCase();
+    const words = lower.split(/\s+/);
     const hasW = words.some(w => /^w+$/.test(w));
     const hasL = words.some(w => /^l+$/.test(w));
 
+    const hasAI = lower
+      .split(/[^\p{L}\p{N}]+/u)
+      .some(w => AI_WORDS.has(w));
+
+    let color = null;
+
     if (hasW) {
       wCount++;
-      el.style.setProperty('background-color', 'rgba(0,255,0,0.2)', 'important');
+      color = 'rgba(0,255,0,0.2)';
     } else if (hasL) {
       lCount++;
-      el.style.setProperty('background-color', 'rgba(255,0,0,0.2)', 'important');
-    } else {
+      color = 'rgba(255,0,0,0.2)';
+    }
+
+    if (hasAI) {
+      aiCount++;
+      if (!color) color = 'rgba(160,80,255,0.25)';
+    }
+
+    if (!color) {
+      el.style.removeProperty('background-color');
       return;
     }
+
+    el.style.setProperty('background-color', color, 'important');
     updateDisplay();
   };
 
   const mutationHandler = mutations => {
     for (const mutation of mutations) {
-      // Le texte du message peut arriver après l'insertion de l'élément
       if (mutation.type === 'characterData') {
         const el = mutation.target.parentElement?.closest(MSG_TAG);
         if (el) countMessage(el);
@@ -157,7 +173,6 @@
 
       for (const node of mutation.addedNodes) {
         if (node.nodeType !== 1) {
-          // Nœud texte ajouté dans un message déjà présent
           const el = node.parentElement?.closest?.(MSG_TAG);
           if (el) countMessage(el);
           continue;
@@ -173,21 +188,11 @@
     }
   };
 
-  const waitForItems = () => {
-    const items = document.querySelector('#items');
-    if (items) {
-      // Messages déjà affichés au chargement du script
-      items.querySelectorAll(MSG_TAG).forEach(countMessage);
+  document.querySelectorAll(MSG_TAG).forEach(countMessage);
 
-      new MutationObserver(mutationHandler).observe(items, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-      });
-    } else {
-      setTimeout(waitForItems, 500);
-    }
-  };
-
-  waitForItems();
+  new MutationObserver(mutationHandler).observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
 })();
