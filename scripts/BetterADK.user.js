@@ -1,10 +1,9 @@
 // ==UserScript==
 // @name         BetterADK
 // @namespace    http://adkami.com/
-// @version      1.84
+// @version      2.0
 // @description  Removes VF from ADKami, also add MAL buttons, Mavanimes links, new fancy icons and cool stuff!
 // @author       Zenrac
-// @match        https://www.adkami.com/*
 // @match        https://www.adkami.com/*
 // @match        https://m.adkami.com/*
 // @match        http://www.adkami.com/*
@@ -26,12 +25,15 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
+// @connect      nyaa.si
+// @connect      graphql.anilist.co
 // @license      MIT
 // ==/UserScript==
 (function() {
     'use strict';
 
-    const CORRELATION_ADK_MAL = [-1, 1, 3, 5, 4, 2, 2]
+    // statut MAL-Sync -> statut ADKami
+    const ADK_STATUS_BY_MAL = { 1: "watching", 2: "finished", 3: "paused", 4: "abandoned", 6: "planned", 23: "watching" };
     const MAGNET_ICON = "https://i.imgur.com/nDFlstE.png";
     const DOWNLOAD_ICON = "https://i.imgur.com/WoWtY7Y.png";
     const NYAA_ICON = "https://i.imgur.com/c8dv9WI.png";
@@ -44,8 +46,6 @@
     const MAL_ICON = "https://i.imgur.com/S9KpzW5.png";
     const ANILIST_ICON  = "https://i.imgur.com/iiJRTbL.png";
     const NO_RESULT_PLAYER = `<div style="display:flex;justify-content: center;height: 500px;"><img src="${NO_RESULT_IMAGE}"/></div>`;
-
-    const urlParams = new URLSearchParams(window.location.search);
 
     const NYAA_URL = "https://nyaa.si";
     const SEARCH_NYAA_URL = `${NYAA_URL}?q=`;
@@ -89,14 +89,16 @@
 
         const episodePart = parts.length ? `(${parts.join("|")})` : "";
 
-        let base = `${SEARCH_NYAA_URL}${title} ${episodePart} ${GM_config.get('customnyaasearch')}`.trim();
+        let query = `${episodePart} ${GM_config.get('customnyaasearch')}`.trim();
 
         if (ep === "10" || newEp === "10") {
-            base += " " + EP_10_EXCLUSIONS;
+            query += " " + EP_10_EXCLUSIONS;
         }
 
+        let base = `${SEARCH_NYAA_URL}${title}%20${encodeURIComponent(query)}`;
+
         if (iframe) {
-            base += `&adk=true&nyaashortcut=${GM_config.get('nyaashortcut')}&magnetpriority=${GM_config.get('magnetpriority')}&magnetprioritymaxage=${GM_config.get('magnetprioritymaxage')}`
+            base += `&adk=true&nyaashortcut=${GM_config.get('nyaashortcut')}&magnetpriority=${encodeURIComponent(GM_config.get('magnetpriority'))}&magnetprioritymaxage=${GM_config.get('magnetprioritymaxage')}`
         }
 
         return base;
@@ -192,48 +194,11 @@
                 } else {
                     alert("Aucun lien compatible trouvé.");
                 }
+            },
+            onerror: function() {
+                alert("Impossible de contacter Nyaa.");
             }
         });
-    }
-
-    function getMostCompatibleMagnet() {
-        let configNyaaShortcut = urlParams.get('nyaashortcut');
-        let configMagnet = urlParams.get('magnetpriority');
-        let configMagnetMaxAge = urlParams.get('magnetprioritymaxage');
-        let searchClass = configNyaaShortcut == "download" ? "fa-download" : "fa-magnet";
-        let magnetElements = document.getElementsByClassName(searchClass)
-        if (magnetElements.length > 0) {
-            if (configMagnet) {
-                for (let words of configMagnet.split(',')) {
-                    for (let magnet of magnetElements) {
-                        let all_words = true;
-                        for (let word of words.split(' ')) {
-                            if (!magnet.parentNode.parentNode.parentNode.innerHTML.toString().toLowerCase().includes(word.toLowerCase())) {
-                                all_words = false;
-                            }
-                            else {
-                                try {
-                                    let timestamp = [...magnet.parentNode.parentNode.parentNode.getElementsByTagName('td')].find(td => td.hasAttribute('data-timestamp'))?.getAttribute('data-timestamp');
-                                    let daysAgo = new Date(Date.now() - (configMagnetMaxAge * 24 * 60 * 60 * 1000));
-                                    let timestampToDate = new Date(parseInt(timestamp) * 1000)
-                                    all_words = (timestampToDate > daysAgo);
-                                }
-                                catch {
-                                }
-                            }
-                        }
-                        if (all_words) {
-                            return magnet;
-                        }
-                    }
-                }
-            }
-            return magnetElements[0];
-        }
-        else {
-            alert('Aucun résulat trouvé sur Nyaa !');
-        }
-
     }
 
     if (window.location.href.includes("mavanimes") && window.location.href.includes("adk=true")) {
@@ -293,7 +258,19 @@
         return;
     }
     else if (window.location.href.includes("adkami")) {
-        GM_config.init("betteradkconfiguration", {
+        const CONFIG_KEY = "betteradkconfiguration";
+
+        // stockage commun à tous les sous-domaines
+        GM_config.getValue = (name, def = "") => GM_getValue(name, def);
+        GM_config.setValue = (name, value) => GM_setValue(name, value);
+
+        // récupère une seule fois les anciens réglages du www
+        if (window.location.hostname === "www.adkami.com" && GM_getValue(CONFIG_KEY) === undefined) {
+            const old = localStorage.getItem(CONFIG_KEY);
+            if (old) GM_setValue(CONFIG_KEY, old);
+        }
+
+        GM_config.init(CONFIG_KEY, {
             "syncadklist" : {
                 "label" : "Synchronisation automatique entre liste ADKami et MAL-Sync",
                 "type" : "checkbox",
@@ -526,12 +503,12 @@
     * Creates an url friendly title for nyaa search
     */
         function createNyaaUrlFromTitle(titleText) {
-            let title = titleText.replace(',', ' ').replace('.', ' ').replace('!', ' ').replace('?', ' ').replace('  ', ' ').split(':')[0].split('-')[0].trim()
-            let firstBiggerWord = titleText.replace(',', ' ').replace('.', ' ').replace(title, '').replace(':', '').replace('-', '').trim().split(' ')[0]
+            let title = titleText.replace(/[,.!?]/g, ' ').replace(/\s+/g, ' ').split(':')[0].split('-')[0].trim()
+            let firstBiggerWord = titleText.replace(/[,.]/g, ' ').replace(title, '').replace(':', '').replace('-', '').trim().split(' ')[0]
             if ((firstBiggerWord != "" && firstBiggerWord.includes(title)) || title.length < 3) {
                 title = firstBiggerWord
             }
-            return encodeURIComponent(title.replace(/[^a-zA-Z\s]/g, ' '));
+            return encodeURIComponent(title.replace(/[^\p{L}\p{N}\s]/gu, ' '));
         }
 
 
@@ -557,7 +534,7 @@
                             if (episodes && episodes.length > 0) {
                                 let newEpisodeNumber = 1;
                                 for (let episode of episodes) {
-                                    if (episode.innerText.includes(type) || (type == "vostfr" && !episode.innerText.includes("vf"))) {
+                                    if (episode.textContent.includes("Episode") && (episode.textContent.includes(type) || (type == "vostfr" && !episode.textContent.includes("vf")))) {
                                         let episodeNameMatch = episode.innerText.toLowerCase().match(/episode (\d+)/);
                                         let episodeNumber = episodeNameMatch ? parseInt(episodeNameMatch[1]) : "01";
                                         let oldEp = episodeNumber.toString().padStart(2, '0');
@@ -657,54 +634,25 @@
         }
 
 
-        function calculateEpisodeNumberFromActived(activedElement, multiLanguages) {
-            var ulListElement = activedElement.parentNode;
-            var i = 1;
-            if (!activedElement.previousSibling && activedElement.innerHTML.includes('000')) {
+        // position de l'épisode actif dans sa saison, sans mélanger VF et VOSTFR
+        function calculateEpisodeNumberFromActived(activedElement) {
+            if (!activedElement) {
                 return 0;
             }
-            while ((activedElement = activedElement.previousSibling) != null ) {
-                if (activedElement.innerHTML.includes('Episode') && !activedElement.innerHTML.includes('000') && (!multiLanguages || activedElement.innerHTML.includes('vostfr'))) {
+            if (!activedElement.previousElementSibling && activedElement.textContent.includes('000')) {
+                return 0;
+            }
+            const isVf = element => /\svf\b/i.test(element.textContent);
+            const activedIsVf = isVf(activedElement);
+            let i = 1;
+            let element = activedElement;
+            while ((element = element.previousElementSibling) != null) {
+                const text = element.textContent;
+                if (text.includes('Episode') && !text.includes('000') && isVf(element) === activedIsVf) {
                     i++;
                 }
             }
             return i;
-        }
-
-        function calculateEpisodeNumberFromEpAndSeason(ep, season) {
-            var seasonContainer = document.getElementsByClassName("ul-episodes")[0];
-            var i = 0;
-            var currentIndexEpisode = 0;
-            var currentIndexSeason = 1;
-            if (season == 0) {
-                return ep;
-            }
-            var seasonElements = seasonContainer.getElementsByClassName("saison-container");
-            for (var seasonElement of seasonElements) {
-                var currentSeasonNumber = seasonElements.getElementsByClassName("saison");
-                var episodeElements = seasonElement.getElementsByTagName("li");
-                if (!episodeElements) {
-                    continue;
-                }
-                for (var episodeElement of episodeElements) {
-                    if (episodeElement.innerHTML.includes('vostfr') && episodeElement.innerHTML.includes('Episode')) {
-                        i++;
-                    }
-                }
-                if (currentIndexSeason == season) {
-                    break
-                }
-            }
-            return i + ep;
-        }
-
-        function resizeMainPageToMatchRight() {
-            var droite = document.querySelector("#col-droit")
-            var gauche = document.getElementsByClassName("fiche-look")[0]
-
-            if (droite && gauche) {
-                gauche.style.height = Math.min(gauche.clientHeight, droite.clientHeight) + "px";
-            }
         }
 
         /**
@@ -713,11 +661,12 @@
         function collapsePlayerAnimation() {
             var coll = document.getElementsByClassName("collapsible");
             var collComments = document.getElementsByClassName("collapsible-comments");
-            var droite = document.querySelector("#col-droit")
-            var gauche = document.getElementsByClassName("fiche-look")[0]
             var i;
 
             for (i = 0; i < coll.length; i++) {
+                // évite d'empiler les listeners quand la fonction est rappelée
+                if (coll[i].dataset.bound) continue;
+                coll[i].dataset.bound = "1";
                 coll[i].addEventListener("click", function() {
                     this.classList.toggle("activedPlayer");
                     var content = this.nextElementSibling;
@@ -748,11 +697,14 @@
                 });
 
                 if (GM_config.get('removednswarning')) {
-                    if (coll[i].nextElementSibling.innerText.includes("DNS")) {
+                    if (coll[i].nextElementSibling?.innerText.includes("DNS")) {
                         coll[i].nextElementSibling.remove();
                     }
                 }
             }
+
+            if (collapsePlayerAnimation.styled) return;
+            collapsePlayerAnimation.styled = true;
 
             addGlobalStyle(`
 			.collapsible {
@@ -791,22 +743,133 @@
 			}`);
         }
 
+        // --- Bloc "Ma liste" d'ADKami : on agit comme un utilisateur pour que le site suive ---
+
+        function setAdkNumber(id, value) {
+            const input = document.getElementById(id);
+            if (!input || Number(input.value) === value) return false;
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+        }
+
+        function clickRadio(selector) {
+            const radio = document.querySelector(`#watchlist-block ${selector}`);
+            if (!radio || radio.checked) return false;
+            radio.click();
+            return true;
+        }
+
+        function setAdkStatus(status) {
+            return clickRadio(`label[class*="_${status}_"] input[type="radio"]`);
+        }
+
+        function setAdkNote(note) {
+            return clickRadio(`input[type="radio"][value="${note}"]`);
+        }
+
+        function getCounterMax(input) {
+            return parseInt(input.parentNode.querySelector("small")?.textContent.replace(/\D/g, "")) || null;
+        }
+
+        let saveTimer;
+        function saveAdk() {
+            clearTimeout(saveTimer);
+            saveTimer = setTimeout(() => document.getElementById("watchlist")?.click(), 500);
+        }
+
         // --- CODE ---
 
         // All pages
 
-        if (localStorage.getItem("betteradkconfiguration") === null) {
-            GM_config.save();
+        // redirection adkami.com -> www.adkami.com uniquement (pas les sous-domaines)
+        if (window.location.hostname === "adkami.com") {
+            const { pathname, search, hash } = window.location;
+            window.location.replace("https://www.adkami.com" + pathname + search + hash);
+            return;
         }
 
-        // auto redirect to www.
-        if (!window.location.hostname.startsWith("www.")) {
-            const newURL = "https://www." + window.location.hostname + window.location.pathname + window.location.search;
-            window.location.replace(newURL);
-        }
+        // Le site change de page sans recharger : on recharge pour repartir sur de bonnes bases
+        const pageKey = () => window.location.pathname + "|" + (new URLSearchParams(window.location.search).get("p") || "");
+        const initialPage = pageKey();
+        const navigationTimer = setInterval(() => {
+            if (pageKey() === initialPage) return;
+            clearInterval(navigationTimer);
+            try {
+                // garde-fou contre une boucle si le site réécrit l'URL à chaque chargement
+                const last = JSON.parse(sessionStorage.getItem("betteradk-reload") || "null");
+                if (last && last.url === window.location.href && Date.now() - last.time < 10000) return;
+                sessionStorage.setItem("betteradk-reload", JSON.stringify({ url: window.location.href, time: Date.now() }));
+            } catch (_) {}
+            window.location.reload();
+        }, 200);
 
         var connected = document.getElementById("headerprofil") != null
         var malContent = null;
+
+        let malPromise;
+        function getAdkMal() {
+            return malPromise ??= fetch(`https://${window.location.hostname}/api/main?objet=adk-mal-all`, {
+                credentials: 'include',
+            }).then(response => response.json());
+        }
+
+        function fetchPage(url) {
+            return fetch(url, { credentials: 'include' })
+                .then(response => response.text())
+                .then(html => new DOMParser().parseFromString(html, "text/html"));
+        }
+
+        function createAniListIcon(malId) {
+            const link = document.createElement("a");
+            link.style.cursor = "pointer";
+            link.dataset.malId = malId;
+
+            const img = document.createElement("img");
+            img.style.width = "40px";
+            img.src = ANILIST_ICON;
+            link.appendChild(img);
+
+            link.addEventListener("click", e => {
+                if (link.getAttribute("href")) return;
+                e.preventDefault();
+                e.stopPropagation();
+
+                // onglet ouvert tout de suite pour éviter le bloqueur de popups
+                const tab = window.open("", "_blank");
+
+                GM_xmlhttpRequest({
+                    method: "POST",
+                    url: "https://graphql.anilist.co",
+                    headers: { "Content-Type": "application/json" },
+                    data: JSON.stringify({
+                        query: "query ($id: Int) { Media(idMal: $id, type: ANIME) { siteUrl } }",
+                        variables: { id: parseInt(link.dataset.malId, 10) }
+                    }),
+                    onload: res => {
+                        let url;
+                        try {
+                            url = JSON.parse(res.responseText)?.data?.Media?.siteUrl;
+                        } catch (_) {}
+                        if (!url) {
+                            tab?.close();
+                            alert("Anime introuvable sur AniList.");
+                            return;
+                        }
+                        link.href = url;
+                        link.target = "_blank";
+                        if (tab) tab.location.href = url;
+                    },
+                    onerror: () => {
+                        tab?.close();
+                        alert("Impossible de contacter AniList.");
+                    }
+                });
+            });
+
+            return link;
+        }
 
         // Remove VF animes from lists
         const elems = document.getElementsByClassName("video-item-list");
@@ -829,7 +892,7 @@
 
         if (GM_config.get('removevfepisode')) {
             to_remove.forEach(elem => {
-                $(elem).remove();
+                elem.remove();
             });
         }
 
@@ -842,21 +905,17 @@
                     to_remove_teams.push(elems_teams.item(i));
                 }
                 to_remove_teams.forEach(elem => {
-                    $(elems_teams).remove();
+                    elem.remove();
                 });
             }
         }
 
         // Add custom icons (mandatory to have configuration panel)
-        try {
-            $(document.getElementsByClassName("toolbar")[0].getElementsByTagName("a")[0].getElementsByTagName("div")[0]).remove();
-        } catch {
-        }
-        let newLogo = document.createElement('img');
-        newLogo.style = "width: 195px; margin-top: 15px; float: left; margin-left: 10px;";
-        newLogo.src = BETTER_ADK_LOGO;
+        // remplace le logo du site (image de fond de #logo) par celui de BetterADK
+        addGlobalStyle(`#logo { background: url("${BETTER_ADK_LOGO}") center / contain no-repeat !important; }`);
+
         let beel = document.getElementById("beelzebub");
-        beel.style = "background-size: contain; background-repeat: no-repeat;";
+        if (beel) beel.style = "background-size: contain; background-repeat: no-repeat;";
 
         addGlobalStyle(`@media screen and (min-width: 800px) { #beelzebub { background-image: url(${ZENRAC_AVATAR}) !important; }}`);
         addGlobalStyle('@media screen and (min-width: 800px) { #beelzebub:after { content: "EZ EZ EZ EZ" !important; bottom: 7px; }}');
@@ -868,13 +927,15 @@
         zenrac.addEventListener("click", openSettingPanel);
 
         // display version
-        document.getElementsByClassName("col-12 copy")[0].textContent += " - BetterADK v" + GM_info.script.version;
-        beel.parentNode.insertBefore(zenrac, beel.nextSibling);
-        zenrac.appendChild(beel);
+        const copyright = document.getElementsByClassName("col-12 copy")[0];
+        if (copyright) copyright.textContent += " - BetterADK v" + GM_info.script.version;
+        if (beel) {
+            beel.parentNode.insertBefore(zenrac, beel.nextSibling);
+            zenrac.appendChild(beel);
+        }
 
         document.title = document.title.replace('ADKami', 'BetterADK');
 
-        document.getElementsByClassName("toolbar")[0].getElementsByTagName("a")[0].appendChild(newLogo);
 
         if (GM_config.get('addprofiletomenu')) {
             var profileElement = document.getElementById("headerprofil");
@@ -953,12 +1014,7 @@
 
             // add mal icons
             if (["both", "main"].includes(GM_config.get('malicon'))) {
-                let req = new Request(`https://${window.location.hostname}/api/main?objet=adk-mal-all`, {
-                    method: 'GET',
-                    credentials: 'include',
-                });
-                fetch(req)
-                    .then(response => response.json())
+                getAdkMal()
                     .then(data => {
                     if (data.data === undefined) return;
                     malContent = data.data;
@@ -996,12 +1052,7 @@
             }
 
             if (["both", "main"].includes(GM_config.get("aniicon"))) {
-                let req = new Request(`https://${window.location.hostname}/api/main?objet=adk-mal-all`, {
-                    method: 'GET',
-                    credentials: 'include',
-                });
-                fetch(req)
-                    .then(response => response.json())
+                getAdkMal()
                     .then(data => {
                     if (data.data === undefined) return;
                     malContent = data.data;
@@ -1020,59 +1071,14 @@
                             }
                         }
                         malElement = malElement[0];
-                        let malId = malElement.mal_id;
-                        if (!malId) continue;
+                        if (!malElement?.mal_id) continue;
 
-                        let clickable = document.createElement("a");
+                        let clickable = createAniListIcon(malElement.mal_id);
                         clickable.classList.add("lecteur-icon", "crunchyroll");
-
-                        let img = document.createElement("img");
-                        img.style.width = "40px";
-                        img.src = ANILIST_ICON;
-
-                        clickable.appendChild(img);
                         elems[i].insertBefore(clickable, after.nextSibling);
-
-                        clickable.addEventListener("click", e => {
-
-                            if (clickable.href) {
-                                return;
-                            }
-
-                            e.preventDefault();
-                            e.stopPropagation();
-
-                            const query = `
-                                query ($id: Int) {
-                                    Media(idMal: $id, type: ANIME) {
-                                        siteUrl
-                                    }
-                                }
-                            `;
-
-                            GM_xmlhttpRequest({
-                                method: "POST",
-                                url: "https://graphql.anilist.co",
-                                headers: {
-                                    "Content-Type": "application/json"
-                                },
-                                data: JSON.stringify({
-                                    query,
-                                    variables: { id: parseInt(malId, 10) }
-                                }),
-                                onload: res => {
-                                    const json = JSON.parse(res.responseText);
-                                    const url = json?.data?.Media?.siteUrl;
-                                    if (url) {
-                                        clickable.href = url;
-                                        clickable.target = "_blank";
-                                        window.open(url, "_blank");
-                                    }
-                                }
-                            });
-                        });
                     }
                 })
+                    .catch(console.error);
             }
 
             if (["both", "main"].includes(GM_config.get('nyaaicon'))) {
@@ -1109,10 +1115,10 @@
                         if (ep && saison) {
                             event.preventDefault();
                             var url = elems[i].getElementsByClassName("img")[0].href;
-                            $.get(url, null, function(text) {
-                                var actived = $(text).find('.actived')[0];
+                            fetchPage(url).then(function(doc) {
+                                var actived = doc.querySelector('.actived');
                                 if (actived) {
-                                    var newEp = calculateEpisodeNumberFromActived(actived, true);
+                                    var newEp = calculateEpisodeNumberFromActived(actived);
                                     let newEpStr = newEp.toString().padStart(2, '0');
                                     let epStr = parseInt(ep[1]).toString().padStart(2, '0');
                                     let saisonStr = saison ? parseInt(saison[1]).toString().padStart(2, '0') : "01";
@@ -1140,14 +1146,14 @@
 
                                 if (saison) {
                                     let url = elems[i].getElementsByClassName("img")[0].href;
-                                    $.get(url, null, function(text) {
-                                        let actived = $(text).find('.actived')[0];
+                                    fetchPage(url).then(function(doc) {
+                                        let actived = doc.querySelector('.actived');
                                         if (actived) {
-                                            let newEp = calculateEpisodeNumberFromActived(actived, true);
+                                            let newEp = calculateEpisodeNumberFromActived(actived);
                                             let newEpStr = newEp.toString().padStart(2, '0');
                                             urlNyaa = buildSearchUrlNyaa(title, epStr, saisonStr, newEpStr, true);
                                         } else {
-                                            urlNyaa = buildSearchUrlNyaa(title, epStr, saisonStr, true);
+                                            urlNyaa = buildSearchUrlNyaa(title, epStr, saisonStr, epBeforeStr, true);
                                         }
                                         triggerMagnetDownloadFromNyaa(urlNyaa);
                                     });
@@ -1157,8 +1163,8 @@
                                 }
                             } else if (oav) {
                                 let saisonStr = saison ? parseInt(saison[1]).toString().padStart(2, '0') : "01";
-                                let epStr = oav.toString().padStart(2, '0');
-                                urlNyaa = buildSearchUrlNyaa(title, epStr, saisonStr, newEpStr, true);
+                                let epStr = oav[1].padStart(2, '0');
+                                urlNyaa = buildSearchUrlNyaa(title, epStr, saisonStr, null, true);
                             } else {
                                 urlNyaa = buildSearchUrlNyaa(title, null, null, null, true);
                             }
@@ -1195,16 +1201,16 @@
                 try {
                     document.getElementById("find_episode").placeholder = document.getElementById("find_episode").placeholder.replace(' (77 vf)', '');
                 } catch {}
-                document.getElementsByClassName("title-header-video")[0].innerText = document.getElementsByClassName("title-header-video")[0].innerText.replace(' vostfr', '')
+                const header = document.querySelector(".title-header-video");
+                if (header) header.innerText = header.innerText.replace(' vostfr', '')
                 try {
                     document.getElementById("after-video").getElementsByTagName("span")[0].innerText = document.getElementById("after-video").getElementsByTagName("span")[0].innerText.replace(' vostfr', '');
                     document.getElementById("before-video").getElementsByTagName("span")[0].innerText = document.getElementById("before-video").getElementsByTagName("span")[0].innerText.replace(' vostfr', '');
                     document.getElementsByClassName("normal")[0].getElementsByTagName("li")[2].getElementsByTagName("a")[0].getElementsByTagName("span")[0].innerText = document.getElementsByClassName("normal")[0].getElementsByTagName("li")[2].getElementsByTagName("a")[0].getElementsByTagName("span")[0].innerText.replace(' vostfr', '');
                 } catch {}
-                let lis = document.getElementsByClassName("os-content")[0].getElementsByTagName("li");
 
                 // Add data to all episode
-                let allEpisodes = document.getElementsByClassName("ul-episodes")[0].getElementsByTagName("li");
+                let allEpisodes = document.querySelectorAll(".ul-episodes li");
                 for (let episodeFromList of allEpisodes) {
                     if (episodeFromList.firstElementChild && episodeFromList.firstElementChild.innerText.includes("Episode")) {
                         let episodeNumber = episodeFromList.firstElementChild.innerText.toLowerCase().match(/episode (\d+)/);
@@ -1212,48 +1218,48 @@
                     };
                 }
 
-                // Remove useless fake EPs (OP, PV, ED, "vostfr in name")
-                let to_remove_again = [];
-                for (let i = 0; i < lis.length; i++) {
-                    let toEdit = lis.item(i).getElementsByTagName("a")[0];
-                    if (toEdit !== undefined) {
-                        toEdit.innerText = toEdit.innerText.replace(' vostfr', '');
-                    }
-                    if (GM_config.get('removevfepisode')) {
-                        if (lis.item(i).textContent.toLocaleLowerCase().includes(' vf')) {
-                            to_remove_again.push(lis.item(i));
+                // Masque les VF, OP, ED et PV. On masque au lieu de supprimer,
+                // et on repasse si le site réaffiche la liste.
+                function cleanEpisodeList() {
+                    for (const li of document.querySelectorAll(".ul-episodes li:not(.saison)")) {
+                        const link = li.querySelector("a");
+                        if (!link) continue;
+
+                        const text = link.textContent;
+                        const hide = (GM_config.get('removevfepisode') && /\svf\b/i.test(text)) ||
+                              (GM_config.get('removeopedpv') && /\b(PV|Ending|Opening)\s/.test(text));
+                        if (hide && li.style.display !== "none") {
+                            li.style.display = "none";
                         }
-                    }
-                    if (GM_config.get('removeopedpv')) {
-                        if (lis.item(i).textContent.includes('PV ') ||
-                            lis.item(i).textContent.includes('Ending ') ||
-                            lis.item(i).textContent.includes('Opening ')) {
-                            to_remove_again.push(lis.item(i));
+                        if (text.includes(' vostfr')) {
+                            link.textContent = text.replace(' vostfr', '');
                         }
                     }
                 }
-                to_remove_again.forEach(elem => {
-                    $(elem).remove();
-                });
+                cleanEpisodeList();
+                new MutationObserver(cleanEpisodeList).observe(document.body, { childList: true, subtree: true });
+
                 let adk_id = res[1];
                 let mal_id = 0;
 
                 // Mavanime.co
-                let nb = document.getElementsByClassName("title-header-video")[0].innerText.split('-').length - 1;
-                let title = document.getElementsByClassName("title-header-video")[0].innerText.replace(',', ' ').replace('.', ' ').split(':')[0].split('-').slice(0, nb).join('-').trim().toLowerCase().split(' ').join('-');
-                let originalTitle = document.getElementsByClassName("title-header-video")[0].innerText.replace(',', ' ').replace('.', ' ').split('-').slice(0, nb).join(' ').trim();
+                const headerText = document.querySelector(".title-header-video")?.innerText || "";
+                if (!headerText) console.warn("BetterADK : titre de l'épisode introuvable, liens externes désactivés.");
+                let nb = headerText.split('-').length - 1;
+                let title = headerText.replace(',', ' ').replace('.', ' ').split(':')[0].split('-').slice(0, nb).join('-').trim().toLowerCase().split(' ').join('-');
+                let originalTitle = headerText.replace(',', ' ').replace('.', ' ').split('-').slice(0, nb).join(' ').trim();
                 originalTitle = createNyaaUrlFromTitle(originalTitle)
 
-                let ep = document.getElementsByClassName("title-header-video")[0].innerText.split('-')[nb].toLowerCase().match(/episode (\d+)/);
-                let oav = document.getElementsByClassName("title-header-video")[0].innerText.split('-')[nb].toLowerCase().match(/oav (\d+)/);
-                let saison = document.getElementsByClassName("title-header-video")[0].innerText.split('-')[nb].match(/saison (\d+)/);
-                let film = document.getElementsByClassName("title-header-video")[0].innerText.split('-')[nb].match(/film (\d+)/);
+                let ep = headerText.split('-')[nb].toLowerCase().match(/episode (\d+)/);
+                let oav = headerText.split('-')[nb].toLowerCase().match(/oav (\d+)/);
+                let saison = headerText.split('-')[nb].match(/saison (\d+)/i);
+                let film = headerText.split('-')[nb].match(/film (\d+)/i);
 
                 title = title.replace(/[^a-zA-Z0-9!?&'":-_]/g, "-");
                 title = title.replace(/[^a-zA-Z0-9-]/g, '');
 
                 let activedElement = document.getElementsByClassName("actived")[0];
-                let newEpElement = calculateEpisodeNumberFromActived(activedElement, false);
+                let newEpElement = calculateEpisodeNumberFromActived(activedElement);
                 let ici = document.getElementsByClassName("anime-information-icon")[0];
 
                 var currentSeason = 1
@@ -1263,13 +1269,8 @@
 
                 var seasonsRestartEpisodeNumbering = checkIfSeasonsRestartEpisodeNumbering();
 
-                var seasonElementNumber = document.getElementById("watchlist-saison");
-                if (seasonElementNumber) {
-                    var seasonNumber = seasonElementNumber.dataset.max
-                    if (!seasonNumber) {
-                        seasonNumber = document.getElementsByClassName("saison").length.toString()
-                    }
-                }
+                const seasonNumber = document.querySelectorAll(".ul-episodes .saison").length;
+
                 // Build MAV url
                 let titleMav = title;
                 if (saison) {
@@ -1328,13 +1329,8 @@
 
                 // Add MAL Icon
 
-                if ((["both", "anime"].includes(GM_config.get('malicon'))) || GM_config.get('calculateRealEpisodeNumber') || GM_config.get('syncadklist')) {
-                    let req = new Request(`https://${window.location.hostname}/api/main?objet=adk-mal-all`, {
-                        method: 'GET',
-                        credentials: 'include',
-                    });
-                    fetch(req)
-                        .then(response => response.json())
+                if (["both", "anime"].includes(GM_config.get('malicon')) || ["both", "anime"].includes(GM_config.get('aniicon')) || GM_config.get('calculateRealEpisodeNumber') || GM_config.get('syncadklist')) {
+                    getAdkMal()
                         .then(data => {
                         if (data.data === undefined) return;
                         malContent = data.data;
@@ -1345,8 +1341,6 @@
                                 recalculateEpisodeNumbers("vf", adk_id);
                             }
                         }
-                        if (!["both", "anime"].includes(GM_config.get('malicon'))) return;
-                        let url = data.data.find(el => el["anime_id"] == adk_id);
                         let malElement = data.data.filter(el => el["anime_id"] == adk_id);
 
                         if (saison) {
@@ -1356,7 +1350,15 @@
                             }
                         }
                         malElement = malElement[0];
-                        if (url !== undefined) {
+                        if (!malElement?.mal_id) return;
+
+                        if (["both", "anime"].includes(GM_config.get('aniicon'))) {
+                            const aniIcon = createAniListIcon(malElement.mal_id);
+                            aniIcon.id = "aniicon";
+                            ici?.appendChild(aniIcon);
+                        }
+
+                        if (["both", "anime"].includes(GM_config.get('malicon'))) {
                             let clickable = document.createElement("a");
                             clickable.id = "malicon";
                             clickable.target = "_blank";
@@ -1365,14 +1367,14 @@
                             clickable.appendChild(el);
                             el.style = "width: 40px";
                             el.src = MAL_ICON;
-                            ici.appendChild(clickable);
+                            ici?.appendChild(clickable);
                         }
                     })
                         .catch(console.error);
                 }
 
                 // Add Nyaa Icon
-                if (["both", "anime"].includes(GM_config.get('nyaaicon'))) {
+                if (headerText && ["both", "anime"].includes(GM_config.get('nyaaicon'))) {
                     // Nyaa icon
                     let clickableNyaa = document.createElement("a");
                     if (ep) {
@@ -1394,7 +1396,7 @@
                     clickableNyaa.appendChild(elNyaa);
                     elNyaa.style = "width: 40px";
                     elNyaa.src = NYAA_ICON;
-                    ici.appendChild(clickableNyaa);
+                    ici?.appendChild(clickableNyaa);
 
                     // Magnet or Download icon
                     let nyaaShortcutMod = GM_config.get('nyaashortcut');
@@ -1424,7 +1426,7 @@
                         clickableNyaaMagnet.style.width = "40px";
                         clickableNyaaMagnet.style.cursor = "pointer";
                         clickableNyaaMagnet.src = nyaaShortcutMod == "download" ? DOWNLOAD_ICON : MAGNET_ICON;
-                        ici.appendChild(clickableNyaaMagnet);
+                        ici?.appendChild(clickableNyaaMagnet);
                     }
                 }
 
@@ -1472,7 +1474,7 @@
                     let playerparent = document.createElement("div");
                     playerparent.appendChild(main);
                     playerparent.appendChild(iframeLink);
-                    video.appendChild(playerparent);
+                    video?.appendChild(playerparent);
                 }
 
                 function AddIcon(urlNormal, image) {
@@ -1483,377 +1485,258 @@
                     clickable.appendChild(el);
                     el.style = "width: 40px";
                     el.src = image
-                    ici.appendChild(clickable);
+                    ici?.appendChild(clickable);
                 }
 
                 // Add Mav Icon
-                if (['both', 'icon'].includes(GM_config.get('mavanime'))) {
+                if (headerText && ['both', 'icon'].includes(GM_config.get('mavanime'))) {
                     AddIcon(urlNormalMav, MAV_ICON)
                 }
 
                 // Add MAV players
-                if (['both', 'player'].includes(GM_config.get('mavanime'))) {
+                if (headerText && ['both', 'player'].includes(GM_config.get('mavanime'))) {
                     AddPlayer("Mavanimes.co", urlNormalMav, urlMav, true)
                 }
 
                 // Add FRAnime Icon
-                if (['both', 'icon'].includes(GM_config.get('franime'))) {
+                if (headerText && ['both', 'icon'].includes(GM_config.get('franime'))) {
                     AddIcon(urlNormalFra, FRA_ICON)
                 }
 
                 // Add FRAnime players
-                if (['both', 'player'].includes(GM_config.get('franime'))) {
+                if (headerText && ['both', 'player'].includes(GM_config.get('franime'))) {
                     AddPlayer("FRAnime.fr", urlNormalFra, urlFra, true)
                 }
 
                 // Add Voiranime Icon
-                if (['both', 'icon'].includes(GM_config.get('voiranime'))) {
+                if (headerText && ['both', 'icon'].includes(GM_config.get('voiranime'))) {
                     AddIcon(urlNormalVoa, VOA_ICON)
                 }
 
                 // Add Voiranime players
-                if (['both', 'player'].includes(GM_config.get('voiranime'))) {
-                    AddPlayer("Voiranime.com", urlNormalVoa, urlVoa, !['both', 'player'].includes(GM_config.get('mavanime')) && !['both', 'icon'].includes(GM_config.get('franime')))
+                if (headerText && ['both', 'player'].includes(GM_config.get('voiranime'))) {
+                    AddPlayer("Voiranime.com", urlNormalVoa, urlVoa, !['both', 'player'].includes(GM_config.get('mavanime')) && !['both', 'player'].includes(GM_config.get('franime')))
                 }
 
+                const isUpdateList = window.location.href.includes("updatelist=true");
+
                 if (GM_config.get('syncadklist')) {
-                    waitForElm('#malEpisodes').then((elm) => {
-                        var adklistInput = document.getElementById("watchlist-episode");
-                        var adklistSeasonInput = document.getElementById("watchlist-saison");
-                        if (adklistInput) {
-                            adklistInput.disabled = true;
-                        }
-                        if (adklistSeasonInput) {
-                            adklistSeasonInput.disabled = true;
-                        }
-                        waitForElm('#watchlist_end').then((elmButton) => {
-                            var newElem = elmButton.cloneNode(true);
-                            var newElemRemove = elmButton.cloneNode(true);
-                            elmButton.parentNode.replaceChild(newElem, elmButton);
-                            newElem.parentNode.insertBefore(newElemRemove, newElem)
-                            newElem.innerText = "+1 Episode";
-                            newElemRemove.innerText = "-1 Episode";
-                            newElem.style.backgroundColor = "rgba(155,211,0,.43)";
-                            newElem.addEventListener('click', function() {
-                                let maxEpisodes = (document.getElementById("malTotal").innerText != "?") ? parseInt(document.getElementById("malTotal").innerText) : Number.MAX_SAFE_INTEGER;
-                                let toSet = Math.min(maxEpisodes, parseInt(elm.value) + 1)
-                                if (elm.value != toSet) {
-                                    elm.value = toSet;
-                                    if (elm.value == maxEpisodes) {
-                                        document.getElementById("malStatus").value = 2;
-                                        document.getElementById("watchlist_look").value = CORRELATION_ADK_MAL[2];
-                                    }
-                                    elm.dispatchEvent(new Event('change'));
-                                }
-                            });
-                            newElemRemove.addEventListener('click', function() {
-                                let toSet = Math.max(parseInt(elm.value) - 1, 0);
-                                if (elm.value != toSet) {
-                                    elm.value = toSet;
-                                    elm.dispatchEvent(new Event('change'));
-                                }
+                    waitForElm('#malEpisodes').then(() => {
+                        const segmentsCache = new Map();
+                        let lastPushed = "";
 
-                            });
-                        });
+                        // convertit la progression MAL vers la numérotation ADKami
+                        function toAdkEpisode(malEpisode) {
+                            if (mal_id == 0 || !malContent) return malEpisode;
 
-                        waitForElm('#watchlist-actuel').then((elmButton) => {
-                            var newElem = elmButton.cloneNode(true);
-                            var newElemRemove = elmButton.cloneNode(true);
-                            elmButton.parentNode.replaceChild(newElem, elmButton);
-                            newElem.parentNode.insertBefore(newElemRemove, newElem)
-                            newElem.innerText = "+1 Episode";
-                            newElemRemove.innerText = "-1 Episode";
-                            newElemRemove.style.backgroundColor = "rgba(255,0,0,.65)";
-                            newElem.addEventListener('click', function() {
-                                let maxEpisodes = (document.getElementById("malTotal").innerText != "?") ? parseInt(document.getElementById("malTotal").innerText) : Number.MAX_SAFE_INTEGER;
-                                let toSet = Math.min(maxEpisodes, parseInt(elm.value) + 1)
-                                if (elm.value != toSet) {
-                                    elm.value = toSet;
-                                    if (elm.value == maxEpisodes) {
-                                        document.getElementById("malStatus").value = 2;
-                                        document.getElementById("watchlist_look").value = CORRELATION_ADK_MAL[2];
-                                    }
-                                    elm.dispatchEvent(new Event('change'));
-                                }
-                            });
-                            newElemRemove.addEventListener('click', function() {
-                                let toSet = Math.max(parseInt(elm.value) - 1, 0);
-                                if (elm.value != toSet) {
-                                    elm.value = toSet;
-                                    elm.dispatchEvent(new Event('change'));
-                                }
-
-                            });
-                            if (window.location.href.includes("updatelist=true")) {
-
-                                const url = new URL(window.location.href);
-                                const alreadyReloaded = url.searchParams.has("alreadyReloaded");
-
-                                function closeOrReload() {
-                                    if (!alreadyReloaded) {
-                                        url.searchParams.set("alreadyReloaded", "1");
-                                        window.location.replace(url.toString());
-                                    } else {
-                                        window.close();
-                                    }
-                                }
-
-                                setTimeout(closeOrReload, 10000);
-
-                                let interval = setInterval(() => {
-                                    if (elm.value != 0) {
-                                        if (!alreadyReloaded) {
-                                            newElem.dispatchEvent(new Event('click'));
-                                        }
-                                        clearInterval(interval);
-
-                                        let intervalAgain = setInterval(() => {
-                                            let loader = document.getElementById("watchlist-loading");
-                                            if (!loader || loader.style.display == "none") {
-                                                window.close();
-                                                clearInterval(intervalAgain);
-                                            }
-                                        }, 100);
-                                    }
-                                }, 100);
-                            }
-                        });
-                        elm.addEventListener('change', (event) => {
-                            // adklistInput.value = Math.min(document.getElementById("watchlist-episode").dataset.max, event.target.value)
-                            document.getElementById("watchlist").click()
-                        });
-                        setTimeout(() => {
-                            setInterval(() => {
-                                let toSave = false;
-                                let offset = 0;
-
-                                const watchlistEpisodeElement = document.getElementById("watchlist-episode");
-                                if (!watchlistEpisodeElement) return;
-                                if (!malContent) return;
-
-                                let valueToSet = Number(elm.value);
-                                let animeSegments = [];
-
-                                if (mal_id != 0) {
-                                    animeSegments = malContent
-                                        .filter(a => Number(a.anime_id) == adk_id)
-                                        .reduce((acc, curr) => {
+                            let segments = segmentsCache.get(mal_id);
+                            if (!segments) {
+                                const bySeason = malContent
+                                    .filter(a => Number(a.anime_id) == adk_id)
+                                    .reduce((acc, curr) => {
                                         const season = Number(curr.saison);
                                         if (!acc[season] || Number(curr.total) > Number(acc[season].total)) {
                                             acc[season] = curr;
                                         }
                                         return acc;
                                     }, {});
-
-                                    animeSegments = Object.values(animeSegments).sort((a, b) => Number(a.mal_id) - Number(b.mal_id));
-
-                                    const segmentOfMal = animeSegments.find(s => s.mal_id == mal_id);
-                                    const malSeason = segmentOfMal ? Number(segmentOfMal.saison) : currentSeason;
-
-                                    if (malSeason != currentSeason) {
-                                        for (let segment of animeSegments) {
-                                            if (segment.mal_id == mal_id) break;
-                                            offset += Number(segment.total);
-                                        }
-                                        valueToSet += offset;
-                                    }
-
-                                    const seasonContainer = Array.from(document.querySelectorAll(".saison-container"))
-                                    .find(sc => {
-                                        const s = sc.querySelector(".saison")?.textContent.trim();
-                                        if (!s) return false;
-                                        const match = s.match(/\d+/);
-                                        return match && Number(match[0]) == currentSeason;
-                                    });
-
-                                    if (seasonContainer) {
-                                        let epList = Array.from(seasonContainer.querySelectorAll("li[data-epnumber]")).filter(li => Number(li.dataset.epnumber) > 0);
-                                        const index = (Number(elm.value) + offset) - 1;
-                                        if (index >= 0 && index < epList.length) {
-                                            valueToSet = Number(epList[index].dataset.epnumber);
-                                        }
-                                    }
-                                }
-
-                                if (adklistSeasonInput && adklistSeasonInput.type !== "hidden") {
-                                    if (Number(adklistSeasonInput.value) > currentSeason) return;
-                                    const maxSeasonSite = Number(document.getElementById("watchlist-saison").dataset.max);
-                                    let seasonToSet = Math.min(currentSeason, maxSeasonSite);
-                                    if (Number(adklistSeasonInput.value) !== seasonToSet) {
-                                        adklistSeasonInput.value = seasonToSet;
-                                        toSave = true;
-                                    }
-                                }
-
-                                if (watchlistEpisodeElement.value != valueToSet && document.activeElement != elm) {
-                                    watchlistEpisodeElement.value = valueToSet;
-                                    toSave = true;
-                                }
-
-                                if (toSave) {
-                                    document.getElementById("watchlist").click();
-                                }
-
-                            }, 100);
-                        }, 1000);
-
-                    });
-
-                    waitForElm('#malStatus').then((elm) => {
-                        var adklistInput = document.getElementById("watchlist_look");
-                        var adklistSeasonInput = document.getElementById("watchlist-saison");
-                        if (adklistInput) {
-                            adklistInput.disabled = true;
-                        }
-                        else {
-                            return;
-                        }
-                        elm.addEventListener('change', (event) => {
-                            adklistInput.value = (elm.value != 23) ? CORRELATION_ADK_MAL[elm.value] : 1;
-                            document.getElementById("watchlist").click()
-                        });
-
-                        setInterval(() => {
-                            var valueToSet = (elm.value != 23) ? CORRELATION_ADK_MAL[elm.value] : 1
-                            if (!document.querySelector("#AddMal") && valueToSet && valueToSet != -1 && adklistInput.value != valueToSet) {
-                                // no rollback on previous season
-                                if (adklistSeasonInput.value > currentSeason) {
-                                    return;
-                                }
-
-                                // no rollback on previous "part" of same season
-                                let currentEpSet = parseInt(document.getElementById("malEpisodes").value);
-                                let maxEpisodes = (document.getElementById("malTotal").innerText != "?") ? parseInt(document.getElementById("malTotal").innerText) : Number.MAX_SAFE_INTEGER;
-                                if (currentEpSet == maxEpisodes) {
-                                    if (document.getElementById("watchlist-episode").value > currentEpSet && seasonsRestartEpisodeNumbering) {
-                                        return;
-                                    }
-                                }
-                                adklistInput.value = valueToSet;
-                                document.getElementById("watchlist").click()
+                                segments = Object.values(bySeason).sort((a, b) => Number(a.mal_id) - Number(b.mal_id));
+                                segmentsCache.set(mal_id, segments);
                             }
-                        }, 100);
-                    });
 
-                    waitForElm('#malUserRating').then((elm) => {
-                        var adklistInput = document.getElementById("watchlist-note");
-                        var adklistSeasonInput = document.getElementById("watchlist-saison");
-                        if (adklistInput) {
-                            adklistInput.disabled = true;
-                        } else {
-                            return;
-                        }
-                        elm.addEventListener('change', (event) => {
-                            adklistInput.value = Math.round(event.target.value >= 10 ? event.target.value / 10 : event.target.value);
-                            document.getElementById("watchlist").click()
-                        });
-
-                        setInterval(() => {
-                            var valueToSet = Math.round(elm.value >= 10 ? elm.value / 10 : elm.value);
-                            if (adklistInput.value != valueToSet && document.activeElement != elm && valueToSet != 0) {
-                                if (adklistSeasonInput.value > currentSeason) {
-                                    return;
+                            let offset = 0;
+                            const current = segments.find(seg => seg.mal_id == mal_id);
+                            if (current && Number(current.saison) != currentSeason) {
+                                for (const segment of segments) {
+                                    if (segment.mal_id == mal_id) break;
+                                    offset += Number(segment.total);
                                 }
-                                let currentEpSet = parseInt(document.getElementById("malEpisodes").value);
-                                let maxEpisodes = (document.getElementById("malTotal").innerText != "?") ? parseInt(document.getElementById("malTotal").innerText) : Number.MAX_SAFE_INTEGER;
-                                if (currentEpSet == maxEpisodes) {
-                                    if (document.getElementById("watchlist-episode").value > currentEpSet && seasonsRestartEpisodeNumbering) {
-                                        return;
-                                    }
-                                }
-                                adklistInput.value = valueToSet
-                                document.getElementById("watchlist").click()
                             }
-                        }, 100);
-                    });
 
-                    waitForElm('#malRating').then((elm) => {
-                        if (["both", "anime"].includes(GM_config.get('malicon'))) {
-                            setInterval(() => {
-                                if (elm && elm.href && elm.href.includes("myanimelist")) {
-                                    let resMal = elm.href.match(/anime\/(\d+)/);
-                                    mal_id = resMal[1];
-                                    var malicon = document.getElementById("malicon");
-                                    if (malicon) {
-                                        if (malicon.href != elm.href) {
-                                            malicon.href = elm.href;
-                                        }
-                                        clearInterval(this);
-                                    }
-                                }
-                            }, 100);
-                        }
-                    });
-                }
-
-                // update without MAL sync
-                else if (window.location.href.includes("updatelist=true")) {
-                    var watchlistEpisodeElement = document.getElementById("watchlist-episode");
-                    if (watchlistEpisodeElement) {
-                        let toSet = parseInt(watchlistEpisodeElement.value) + 1;
-                        watchlistEpisodeElement.value = toSet;
-                        document.getElementById("watchlist").click()
-                    }
-                }
-
-                // collapsible comments
-                function transformCommentsToCollapsible(visible) {
-                    var commentDiv = document.getElementById("comments");
-                    if (commentDiv) {
-                        commentDiv = commentDiv.getElementsByTagName("div")[0]
-                        var titleComment = commentDiv.getElementsByClassName("title")[0];
-                        titleComment.innerText = titleComment.innerText.replace("Commentaire", "Commentaires");
-                        titleComment.classList.add("collapsible");
-                        titleComment.classList.add("collapsibleComments");
-                        titleComment.id = "collapsibleCommentTitle";
-                        titleComment.style.marginLeft = "0px";
-                        var formComment = commentDiv.getElementsByTagName("form")[0]
-                        var commentsComment = commentDiv.getElementsByClassName("comm");
-                        var divComment = document.createElement("div");
-                        divComment.classList.add("commentscontent");
-                        divComment.id = "commentsDiv";
-                        commentDiv.insertBefore(divComment, formComment)
-                        divComment.parentNode.insertBefore(formComment, divComment);
-                        for (var com of commentsComment) {
-                            divComment.appendChild(com);
-                        }
-                        if ((visible == null && (GM_config.get('removecomments') == "always"
-                                                 || (GM_config.get('removecomments') == "current" && document.getElementById("watchlist_look") && document.getElementById("watchlist_look").value == 1))) || visible == false)
-                        {
-                            divComment.style.visibility = "hidden"
-                            divComment.style.maxHeight = "2500px"
-                            titleComment.innerText = titleComment.innerText.replace('Commentaires', 'Commentaires (cachés)');
-                            titleComment.classList.toggle("activedPlayer");
-                        }
-
-                        var btnComment = document.getElementById("comm-add");
-                        if (btnComment) {
-                            btnComment.addEventListener('click', function() {
-                                let visibleOrNot = !document.getElementById("comments").getElementsByClassName("title")[0].classList.contains("activedPlayer");
-                                setInterval(() => {
-                                    var elm = document.getElementById("collapsibleCommentTitle")
-                                    if (!elm) {
-                                        transformCommentsToCollapsible(visibleOrNot);
-                                        collapsePlayerAnimation()
-                                        clearInterval(this)
-                                    }
-                                }, 100);
+                            const container = Array.from(document.querySelectorAll(".saison-container")).find(sc => {
+                                const match = sc.querySelector(".saison")?.textContent.match(/\d+/);
+                                return match && Number(match[0]) == currentSeason;
                             });
-                        }
-
-                        var observer = new MutationObserver(function(mutationsList, observer) {
-                            for (let mutation of mutationsList) {
-                                if (mutation.type === 'attributes' && mutation.attributeName === 'data-token') {
-                                    mutation.target.parentNode.dataset.token = mutation.target.dataset.token;
+                            if (container) {
+                                const epList = Array.from(container.querySelectorAll("li[data-epnumber]"))
+                                    .filter(li => Number(li.dataset.epnumber) > 0 && !/\svf\b/i.test(li.textContent) && li.textContent.includes("Episode"));
+                                const index = malEpisode + offset - 1;
+                                if (index >= 0 && index < epList.length) {
+                                    return Number(epList[index].dataset.epnumber);
                                 }
                             }
-                        });
+                            return malEpisode + offset;
+                        }
 
-                        observer.observe(document.getElementById('commentsDiv'), { attributes: true, attributeOldValue: true, attributeFilter: ['data-token'] });
+                        function sync() {
+                            const episodes = document.getElementById("malEpisodes");
+                            const status = document.getElementById("malStatus");
+                            if (!episodes || !status || !malContent) return;
+                            if (document.querySelector("#AddMal")) return;
+                            if (document.activeElement === episodes || episodes.value === "") return;
+
+                            const adkStatus = ADK_STATUS_BY_MAL[status.value];
+                            if (!adkStatus) return;
+
+                            // pas de retour en arrière sur une saison précédente
+                            const seasonInput = document.getElementById("watchlist-saison");
+                            if (seasonInput && Number(seasonInput.value) > currentSeason) return;
+
+                            const rating = Number(document.getElementById("malUserRating")?.value) || 0;
+                            const wanted = {
+                                status: adkStatus,
+                                episode: toAdkEpisode(Number(episodes.value)),
+                                season: seasonInput ? Math.min(currentSeason, getCounterMax(seasonInput) || currentSeason) : null,
+                                note: Math.round(rating > 10 ? rating / 10 : rating),
+                            };
+
+                            // on n'écrit que quand MAL change : aucune sauvegarde en boucle
+                            const key = JSON.stringify(wanted);
+                            if (key === lastPushed || !document.getElementById("watchlist")) return;
+                            lastPushed = key;
+
+                            // ni sur une "partie" précédente de la même saison
+                            const total = parseInt(document.getElementById("malTotal")?.innerText);
+                            const adkEpisode = Number(document.getElementById("watchlist-episode")?.value);
+                            const previousPart = Number(episodes.value) === total && adkEpisode > total && seasonsRestartEpisodeNumbering;
+
+                            let changed = false;
+                            if (wanted.season !== null) changed = setAdkNumber("watchlist-saison", wanted.season) || changed;
+                            changed = setAdkNumber("watchlist-episode", wanted.episode) || changed;
+                            if (!previousPart) {
+                                changed = setAdkStatus(wanted.status) || changed;
+                                if (wanted.note > 0) changed = setAdkNote(wanted.note) || changed;
+                            }
+                            if (changed) saveAdk();
+                        }
+
+                        setTimeout(() => setInterval(sync, 1000), 1000);
+                    });
+
+                    function changeMalEpisode(delta) {
+                        const episodes = document.getElementById("malEpisodes");
+                        if (!episodes) return;
+                        const total = parseInt(document.getElementById("malTotal")?.innerText) || Number.MAX_SAFE_INTEGER;
+                        const value = Math.max(0, Math.min(total, Number(episodes.value) + delta));
+                        if (value === Number(episodes.value)) return;
+                        episodes.value = value;
+                        episodes.dispatchEvent(new Event('change', { bubbles: true }));
+
+                        const status = document.getElementById("malStatus");
+                        if (status && value === total) {
+                            status.value = 2;
+                            status.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
                     }
+
+                    // boutons +1 / -1 reliés à MAL-Sync
+                    Promise.all([waitForElm('#malEpisodes'), waitForElm('#watchlist')]).then(([, save]) => {
+                        for (const [label, delta] of [["-1 Episode", -1], ["+1 Episode", 1]]) {
+                            const button = document.createElement("button");
+                            button.type = "button";
+                            button.className = save.className;
+                            button.innerText = label;
+                            button.style.marginBottom = "5px";
+                            button.addEventListener('click', () => changeMalEpisode(delta));
+                            save.parentNode.insertBefore(button, save);
+                        }
+                    });
+
+                    // ajout rapide depuis l'accueil
+                    if (isUpdateList) {
+                        const url = new URL(window.location.href);
+                        const alreadyReloaded = url.searchParams.has("alreadyReloaded");
+                        const fallback = setTimeout(() => {
+                            if (alreadyReloaded) return window.close();
+                            url.searchParams.set("alreadyReloaded", "1");
+                            window.location.replace(url.toString());
+                        }, 10000);
+
+                        waitForElm('#malEpisodes').then(() => {
+                            const timer = setInterval(() => {
+                                if (!(Number(document.getElementById("malEpisodes")?.value) > 0)) return;
+                                clearInterval(timer);
+                                clearTimeout(fallback);
+                                changeMalEpisode(1);
+                                // laisse le temps à la synchro et à la sauvegarde
+                                setTimeout(() => window.close(), 5000);
+                            }, 200);
+                        });
+                    }
+
+                    // suit l'anime choisi par MAL-Sync
+                    waitForElm('#malRating').then((elm) => {
+                        setInterval(() => {
+                            const resMal = elm.href?.includes("myanimelist") && elm.href.match(/anime\/(\d+)/);
+                            if (!resMal) return;
+                            mal_id = resMal[1];
+
+                            const malicon = document.getElementById("malicon");
+                            if (malicon && malicon.href !== elm.href) {
+                                malicon.href = elm.href;
+                            }
+
+                            const aniicon = document.getElementById("aniicon");
+                            if (aniicon && aniicon.dataset.malId !== mal_id) {
+                                aniicon.dataset.malId = mal_id;
+                                aniicon.removeAttribute("href");
+                            }
+                        }, 500);
+                    });
                 }
 
-                transformCommentsToCollapsible(null);
+                // ajout rapide sans MAL-Sync
+                else if (isUpdateList) {
+                    waitForElm('#watchlist').then(() => setTimeout(() => {
+                        const episode = document.getElementById("watchlist-episode");
+                        if (episode && setAdkNumber("watchlist-episode", Number(episode.value) + 1)) {
+                            saveAdk();
+                        }
+                    }, 1000));
+                }
+
+                // collapsible comments : on masque en CSS, sans déplacer les éléments du site
+                function transformCommentsToCollapsible() {
+                    addGlobalStyle('#comments.betteradk-hidden .comm { display: none !important; }');
+
+                    let touched = false;
+
+                    function setHidden(hidden) {
+                        const comments = document.getElementById("comments");
+                        const title = document.getElementById("collapsibleCommentTitle");
+                        if (!comments || !title) return;
+                        comments.classList.toggle("betteradk-hidden", hidden);
+                        title.classList.toggle("activedPlayer", hidden);
+                        title.textContent = hidden ? "Commentaires (cachés)" : "Commentaires";
+                    }
+
+                    waitForElm('#comments .title').then(title => {
+                        title.id = "collapsibleCommentTitle";
+                        title.classList.add("collapsible");
+                        title.style.marginLeft = "0px";
+                        // géré ici, pas par l'animation des lecteurs
+                        title.dataset.bound = "1";
+                        title.addEventListener('click', () => {
+                            touched = true;
+                            setHidden(!document.getElementById("comments").classList.contains("betteradk-hidden"));
+                        });
+
+                        const mode = GM_config.get('removecomments');
+                        setHidden(mode === "always");
+                        if (mode !== "current") return;
+
+                        // le statut peut arriver après la page : on l'attend (10 s max)
+                        let tries = 0;
+                        const timer = setInterval(() => {
+                            const status = document.getElementById("watchlist_look")?.value;
+                            const loaded = status && status !== "listed";
+                            if (loaded && !touched) setHidden(status === "watching");
+                            if (loaded || touched || ++tries >= 50) clearInterval(timer);
+                        }, 200);
+                    });
+                }
+
+                transformCommentsToCollapsible();
 
                 // collapsible players
                 let elemsHeader = document.getElementsByClassName("h-t-v-a");
@@ -1894,12 +1777,12 @@
             }
             if (GM_config.get('removevfagenda')) {
                 to_delete.forEach(elem => {
-                    $(elem).remove();
+                    elem.remove();
                 });
             }
 
             if (GM_config.get('alreadywatchedonagenda') != "disable") {
-                $.get(`https://${window.location.hostname}/api/main?objet=anime-list`, null, function(text){
+                fetch(`https://${window.location.hostname}/api/main?objet=anime-list`, { credentials: 'include' }).then(r => r.json()).then(function(text){
                     if (text && text["data"] && text["data"]["items"]) {
                         var currentAnimes = text["data"]["items"];
                         var currentWatchingAnimes = currentAnimes.filter(m => !["4", "2"].includes(m["genre"]))
@@ -1934,7 +1817,7 @@
 
                         // episode one
                         var epOne = checkbox.parentNode.cloneNode(true);
-                        epOne.id = "agenda-filter-watch-one";
+                        epOne.id = "agenda-filter-watch-first";
                         epOne.innerHTML = epOne.innerHTML.replace("En visionnage", "Premier episode");
                         epOne.title = "Toujours afficher les premiers épisodes (même si filtre)";
                         checkbox.parentNode.parentNode.insertBefore(epOne, checkbox.parentNode);
