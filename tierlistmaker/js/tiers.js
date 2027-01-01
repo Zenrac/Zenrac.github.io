@@ -163,6 +163,306 @@ let unique_id = 0;
 let all_headers = [];
 let headers_orig_min_width;
 
+// ---------------- Custom tierlist (?custom=true) ----------------
+const CUSTOM_STORAGE_KEY = "customTierlistData";
+const CUSTOM_TITLE = "Custom Tierlist";
+const CUSTOM_MODE = new URLSearchParams(window.location.search).get('custom') === 'true'
+	|| document.body?.getAttribute('data-custom') === '1';
+let customReady = false;
+let customBin = [];
+
+// Image used for text-only items
+function customTextCard(name) {
+	const words = String(name).split(/\s+/);
+	const lines = [''];
+	for (let word of words) {
+		while (word) {
+			const current = lines[lines.length - 1];
+			const next = current ? `${current} ${word}` : word;
+			if (next.length <= 13) { lines[lines.length - 1] = next; word = ''; }
+			else if (current) lines.push('');
+			else { lines[lines.length - 1] = word.slice(0, 13); word = word.slice(13); if (word) lines.push(''); }
+		}
+	}
+	const shown = lines.slice(0, 8);
+	const start = 105 - (shown.length - 1) * 11;
+	const text = shown.map((l, i) => `<text x="75" y="${start + i * 22}">${escapeHtml(l)}</text>`).join('');
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="150" height="210"><rect width="150" height="210" fill="#2b2d3a"/><g fill="#fff" font-family="sans-serif" font-size="17" font-weight="bold" text-anchor="middle" dominant-baseline="middle">${text}</g></svg>`;
+	return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+function customYoutubeId(url) {
+	const m = String(url).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+	return m ? m[1] : '';
+}
+
+// data = { src, name, link, text, colors }
+function customCreateItem(data) {
+	const name = data.name || '';
+	const src = data.text ? customTextCard(name) : data.src;
+	const item = create_img_with_src(src, name);
+	const img = item.querySelector('img');
+	img.dataset.name = name;
+	img.dataset.link = data.link || '';
+	if (data.text) img.dataset.text = '1';
+	img.addEventListener('click', (event) => {
+		if (event.shiftKey) openColorSelector(img.closest('.image-container'));
+		else if (event.ctrlKey || event.metaKey || event.altKey) {
+			if (img.dataset.link) window.open(img.dataset.link, '_blank');
+		} else customEditItem(img);
+	});
+	for (const color of data.colors || []) addColorBadge(item.querySelector('.image-container'), color);
+	return item;
+}
+
+function customReadItem(img) {
+	const badge = img.parentNode.querySelector('.color-badge');
+	const text = img.dataset.text === '1';
+	return {
+		src: text ? '' : img.src,
+		text,
+		name: img.dataset.name || '',
+		link: img.dataset.link || '',
+		colors: badge ? JSON.parse(badge.dataset.colors || '[]') : []
+	};
+}
+
+function customSerialize() {
+	return {
+		custom: true,
+		title: document.querySelector('.title-label').innerText,
+		rows: Array.from(tierlist_div.querySelectorAll('.row')).map((row) => ({
+			name: row.querySelector('.header label').innerText.substr(0, MAX_NAME_LEN),
+			imgs: Array.from(row.querySelectorAll('.items img')).map(customReadItem)
+		})),
+		untiered: Array.from(untiered_images.querySelectorAll('img')).map(customReadItem)
+	};
+}
+
+// IndexedDB holds far more than localStorage, which a few GIFs would fill
+function customDb(mode, action) {
+	return new Promise((resolve, reject) => {
+		const open = indexedDB.open(CUSTOM_STORAGE_KEY, 1);
+		open.onupgradeneeded = () => open.result.createObjectStore('data');
+		open.onerror = () => reject(open.error);
+		open.onsuccess = () => {
+			const db = open.result;
+			const transaction = db.transaction('data', mode);
+			const request = action(transaction.objectStore('data'));
+			transaction.oncomplete = () => { db.close(); resolve(request.result); };
+			transaction.onabort = () => { db.close(); reject(transaction.error); };
+		};
+	});
+}
+
+function customSave() {
+	if (!customReady) return;
+	customDb('readwrite', (store) => store.put(customSerialize(), 'current')).catch((e) => {
+		console.error(e);
+		alert('The tierlist could not be saved in this browser. Export to JSON to keep it.');
+	});
+}
+
+async function customRestore() {
+	try {
+		const saved = await customDb('readonly', (store) => store.get('current'));
+		// Fall back to what the previous version saved in localStorage
+		customLoad(saved || loadFromLocalStorage(CUSTOM_STORAGE_KEY));
+	} catch (e) {
+		// Leave saving off so the stored tierlist is not overwritten
+		console.error(e);
+		alert('Could not read the saved tierlist. Reload the page to try again.');
+	}
+}
+
+function customLoad(data) {
+	customReady = false;
+	hard_reset_list();
+	all_headers = [];
+	document.querySelector('.title-label').innerText = data?.title || CUSTOM_TITLE;
+	const rows = data?.rows?.length ? data.rows : DEFAULT_TIERS.map((name) => ({ name, imgs: [] }));
+	rows.forEach((row, i) => {
+		const items = add_row(i, row.name).querySelector('.items');
+		for (const entry of row.imgs || []) items.appendChild(customCreateItem(entry));
+	});
+	for (const entry of data?.untiered || []) untiered_images.appendChild(customCreateItem(entry));
+	customReady = true;
+	refreshTierListStyle();
+}
+
+function customAdd(data) {
+	untiered_images.appendChild(customCreateItem(data));
+	refreshTierListStyle();
+}
+
+// Downscales an image so it fits in localStorage and in the PNG export
+function customShrink(blob) {
+	return new Promise((resolve, reject) => {
+		// A canvas would keep only the first frame: GIFs are stored untouched
+		if (blob.type === 'image/gif') {
+			const reader = new FileReader();
+			reader.onload = () => resolve(reader.result);
+			reader.onerror = () => reject(reader.error);
+			reader.readAsDataURL(blob);
+			return;
+		}
+		const url = URL.createObjectURL(blob);
+		const image = new Image();
+		image.onload = () => {
+			const ratio = Math.min(1, 400 / Math.max(image.width, image.height));
+			const canvas = document.createElement('canvas');
+			canvas.width = Math.round(image.width * ratio);
+			canvas.height = Math.round(image.height * ratio);
+			const ctx = canvas.getContext('2d');
+			ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+			URL.revokeObjectURL(url);
+			// WebP keeps transparency; browsers that can't encode it return PNG
+			resolve(canvas.toDataURL('image/webp', 0.85));
+		};
+		image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Invalid image')); };
+		image.src = url;
+	});
+}
+
+async function customAddFile(file) {
+	const name = String(file.name || '').replace(/\.[^.]+$/, '');
+	try {
+		// "image.png" is the default name of a pasted screenshot
+		customAdd({ src: await customShrink(file), name: name === 'image' ? '' : name });
+	} catch {
+		alert(`Could not read ${file.name || 'this image'}`);
+	}
+}
+
+// Accepts an image URL, a YouTube link, or plain text
+async function customAddFromInput(value, name = '') {
+	value = value.trim();
+	if (!value) return;
+	if (!/^(https?:\/\/|data:image\/)/i.test(value)) {
+		customAdd({ name: value, text: true });
+		return;
+	}
+	const videoId = customYoutubeId(value);
+	if (videoId) {
+		customAdd({ src: `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`, name, link: value });
+		return;
+	}
+	let src = value;
+	try {
+		const response = await fetch(value);
+		if (response.ok) src = await customShrink(await response.blob());
+	} catch {} // CORS refused: keep the remote URL
+	customAdd({ src, name, link: value.startsWith('data:') ? '' : value });
+}
+
+function customEditItem(img) {
+	Swal.fire({
+		title: 'Edit item',
+		html: `<input id="custom-edit-name" class="swal2-input" placeholder="Name" value="${escapeHtml(img.dataset.name)}">
+			<input id="custom-edit-link" class="swal2-input" placeholder="Link (optional)" value="${escapeHtml(img.dataset.link)}">`,
+		showCancelButton: true,
+		confirmButtonText: 'Save',
+		preConfirm: () => ({
+			name: document.getElementById('custom-edit-name').value.trim(),
+			link: document.getElementById('custom-edit-link').value.trim()
+		})
+	}).then((result) => {
+		if (!result.isConfirmed) return;
+		const { name, link } = result.value;
+		if (link && !/^https?:\/\//i.test(link)) {
+			alert('The link must start with http:// or https://');
+			return;
+		}
+		img.dataset.name = img.title = img.alt = name;
+		img.dataset.link = link;
+		img.parentNode.querySelector('.title-img').textContent = name;
+		if (img.dataset.text === '1') img.src = customTextCard(name);
+		refreshTierListStyle();
+	});
+}
+
+function customRandomize() {
+	const items = Array.from(document.querySelectorAll('.tierlist .item, .images .item'));
+	const rows = Array.from(tierlist_div.querySelectorAll('.row .items'));
+	shuffleArray(items);
+	for (const item of items) rows[Math.floor(Math.random() * rows.length)].appendChild(item);
+	refreshTierListStyle();
+}
+
+function customExportJson() {
+	const data = customSerialize();
+	const a = document.createElement('a');
+	a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+	a.download = (data.title || CUSTOM_TITLE) + '.json';
+	a.click();
+}
+
+function customRestoreBin() {
+	if (!customBin.length || !confirm(`Restore ${customBin.length} deleted item(s) to the pool?`)) return;
+	for (const entry of customBin) untiered_images.appendChild(customCreateItem(entry));
+	customBin = [];
+	refreshTierListStyle();
+}
+
+// Deleted items go to the bin, so clicking the trash can brings them back
+function customDeleteAll() {
+	const imgs = Array.from(document.querySelectorAll('.tierlist .item img, .images .item img'));
+	if (!imgs.length || !confirm(`Delete all ${imgs.length} item(s)?`)) return;
+	customBin.push(...imgs.map(customReadItem));
+	for (const img of imgs) img.closest('.item').remove();
+	refreshTierListStyle();
+}
+
+function initCustomMode() {
+	for (const id of ['seasonPicker', 'dropdown', 'dropdowntype']) {
+		const el = document.getElementById(id);
+		if (el) el.style.display = 'none';
+	}
+	document.getElementById('dropdown').selectedIndex = -1;
+
+	const bar = document.createElement('div');
+	bar.id = 'custom-toolbar';
+	bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;margin:12px 0;';
+	bar.innerHTML = `
+		<input type="text" id="custom-value" placeholder="Text, image URL or YouTube link" style="flex:1 1 260px;max-width:420px;padding:8px;">
+		<input type="text" id="custom-name" placeholder="Name (for links)" style="flex:0 1 200px;padding:8px;">
+		<button type="button" id="custom-add" style="padding:8px 14px;cursor:pointer;">Add</button>
+		<button type="button" id="custom-files" style="padding:8px 14px;cursor:pointer;">Upload images</button>
+		<button type="button" id="custom-delete-all" style="padding:8px 14px;cursor:pointer;">Delete all</button>
+		<input type="file" id="custom-file-input" accept="image/*" multiple hidden>`;
+	untiered_images.parentNode.insertBefore(bar, untiered_images);
+
+	const value = bar.querySelector('#custom-value');
+	const name = bar.querySelector('#custom-name');
+	const fileInput = bar.querySelector('#custom-file-input');
+	const submit = () => {
+		customAddFromInput(value.value, name.value.trim());
+		value.value = name.value = '';
+		value.focus();
+	};
+	bar.querySelector('#custom-add').addEventListener('click', submit);
+	for (const field of [value, name]) {
+		field.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+	}
+	bar.querySelector('#custom-delete-all').addEventListener('click', customDeleteAll);
+	bar.querySelector('#custom-files').addEventListener('click', () => fileInput.click());
+	fileInput.addEventListener('change', () => {
+		for (const file of fileInput.files) customAddFile(file);
+		fileInput.value = '';
+	});
+
+	// Capture phase: read the item before the trash handler removes it
+	const trash = document.getElementById('trash');
+	trash.addEventListener('drop', () => {
+		if (dragged_image) customBin.push(customReadItem(dragged_image));
+	}, true);
+	trash.addEventListener('drop', () => refreshTierListStyle());
+
+	customRestore();
+	// Row and color changes don't all trigger a refresh
+	window.addEventListener('pagehide', customSave);
+}
+
 // DOM elems
 let untiered_images;
 let tierlist_div;
@@ -357,12 +657,21 @@ function importTierlist(file) {
 			alert("Failed to parse data");
 			return;
 		}
-		load_tierlist(parsed, file.name);
+		if (CUSTOM_MODE !== !!parsed.custom) {
+			alert(CUSTOM_MODE ? "This is not a custom tierlist file" : "Open the custom tierlist (Shift+C) to import this file");
+			return;
+		}
+		if (CUSTOM_MODE) customLoad(parsed);
+		else load_tierlist(parsed, file.name);
 	});
 	reader.readAsText(file);
 }
 
 function importImage(file) {
+	if (CUSTOM_MODE) {
+		customAddFile(file);
+		return;
+	}
 	let images = document.querySelector('.images');
 	let reader = new FileReader();
 	reader.addEventListener('load', (load_evt) => {
@@ -872,20 +1181,7 @@ function changeImageColorBasedOnSearch() {
 
 function reset_row(row) {
 	row.querySelectorAll('span.item').forEach((item) => {
-		for (let i = 0; i < item.children.length; ++i) {
-			let img = item.children[i];
-			item.removeChild(img);
-			let firstChild = untiered_images.firstChild;
-			// Check if firstChild exists
-			if (firstChild) {
-				// If firstChild exists, prepend the new element before it
-				untiered_images.insertBefore(img, firstChild);
-			} else {
-				// If firstChild does not exist (empty list), simply append the new element to the container
-				untiered_images.appendChild(img);
-			}
-		}
-		item.parentNode.removeChild(item);
+		untiered_images.insertBefore(item, untiered_images.firstChild);
 	});
 }
 
@@ -927,6 +1223,10 @@ function loadFromLocalStorage(key) {
 }
 
 function randomize_tierlist() {
+	if (CUSTOM_MODE) {
+		customRandomize();
+		return;
+	}
 	soft_reset_list(true);
 	var dropdown = document.getElementById("dropdown");
 	var dropdownType = document.getElementById("dropdowntype");
@@ -973,6 +1273,11 @@ window.addEventListener('load', () => {
 			if (confirm('Randomize Tierlist? (this will shuffle all images in the tierlist)')) {
 				randomize_tierlist();
 			}
+		}
+
+		if (event.shiftKey && event.key.toUpperCase() === 'C') {
+			event.preventDefault();
+			window.location.href = window.location.pathname + (CUSTOM_MODE ? '' : '?custom=true');
 		}
 
 		if (event.shiftKey && event.key.toUpperCase() === 'M') {
@@ -1024,9 +1329,17 @@ window.addEventListener('load', () => {
 		let clip_data = evt.clipboardData || evt.originalEvent.clipboardData;
 		let items = clip_data.items;
 		let images = document.querySelector('.images');
+		if (CUSTOM_MODE && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+			const text = clip_data.getData('text/plain');
+			if (text) customAddFromInput(text);
+		}
 		for (let item of items) {
 			if (item.kind === 'file') {
 				let blob = item.getAsFile();
+				if (CUSTOM_MODE) {
+					customAddFile(blob);
+					continue;
+				}
 				let reader = new FileReader();
 				reader.onload = (load_evt) => {
 					let img = create_img_with_src(load_evt.target.result);
@@ -1042,6 +1355,10 @@ window.addEventListener('load', () => {
 	document.getElementById('reset-list-input').addEventListener('click', () => {
 		if (confirm('Reset Tierlist? (this will place all images back in the pool)')) {
 			soft_reset_list(true);
+			if (CUSTOM_MODE) {
+				refreshTierListStyle();
+				return;
+			}
 			var dropdown = document.getElementById("dropdown");
 			var dropdownType = document.getElementById("dropdowntype");
 			load_from_anime(getAnimeListForSelection(dropdown.value), `${dropdown.value} ${dropdownType.value}`, false);
@@ -1170,7 +1487,9 @@ window.addEventListener('load', () => {
 	const urlParams = new URLSearchParams(window.location.search);
     const merged = urlParams.get('merged');
 
-	if (merged === 'true') {
+	if (CUSTOM_MODE) {
+		initCustomMode();
+	} else if (merged === 'true') {
 		const dataStr = localStorage.getItem("mergedData");
 		let mergedData = null;
 
@@ -1677,6 +1996,10 @@ function findAnimeObj(imgId) {
 }
 
 function exportTierlistDetails() {
+	if (CUSTOM_MODE) {
+		customExportJson();
+		return;
+	}
     var dropdown = document.getElementById("dropdown");
     var dropdownType = document.getElementById("dropdowntype");
     var animes = loadFromLocalStorage(TIERLIST_COOKIE)[dropdown.value][dropdownType.value];
@@ -1725,6 +2048,10 @@ function exportTierlistDetails() {
 }
 
 function save_tierlist() {
+	if (CUSTOM_MODE) {
+		customSave();
+		return;
+	}
     let regex = /\/(\d+\/\d+)\.(webp|jpe?g)(\?.*)?$/;
     let serialized_tierlist = {
         title: document.querySelector('.title-label').innerText,
@@ -2015,7 +2342,7 @@ function make_accept_drop(elem) {
         evt.target.classList.remove('drag-entered');
 
         const files = Array.from(evt.dataTransfer.files || []);
-        if (files.length > 0) {
+        if (files.length > 0 && !dragged_image) {
             for (const file of files) {
                 importImage(file);
             }
@@ -2058,7 +2385,7 @@ function enable_edit_on_click(container, input, label, row = false) {
 		var dropdown = document.getElementById("dropdown");
 		var dropdownType = document.getElementById("dropdowntype");
 		if (!row) {
-			label.innerText = input.value.trim() || `Tierlist ${dropdown.value} ${dropdownType.value}`;
+			label.innerText = input.value.trim() || (CUSTOM_MODE ? CUSTOM_TITLE : `Tierlist ${dropdown.value} ${dropdownType.value}`);
 		}
 		else {
 			label.innerText = input.value.trim() || label.innerText;
@@ -2211,6 +2538,10 @@ function bind_trash_events() {
 	});
 	trash.addEventListener('click', (evt) => {
 		evt.preventDefault();
+		if (CUSTOM_MODE) {
+			customRestoreBin();
+			return;
+		}
 		if (confirm('Restore bin? (this will place all deleted images back in the pool)')) {
 			const dropdown = document.getElementById("dropdown");
 			let animeList = getAnimeListForSelection(dropdown.value);
