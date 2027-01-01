@@ -1,0 +1,63 @@
+/* J-Pop: slightly wider thumbnails without using !important or changing global CSS */
+body[data-jpop="1"] .image-container {
+    width: 180px; /* wider */
+    height: 101px; /* 16:9-ish */
+}
+body[data-jpop="1"] img.draggable {
+    width: 180px;
+    height: 101px;
+}
+body[data-jpop="1"] .title-img {
+    max-width: 180px;
+    height: 20px;
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* J-Pop: modal detail image and duel images sizing (only on J-Pop page) */
+body[data-jpop="1"] #anime-detail-img {
+    width: 360px !important;
+    height: 202px !important;
+}
+body[data-jpop="1"] .duel-choice img {
+    width: 180px !important;
+    height: 101px !important;
+}
+/* J-Pop: show title overlay on thumbnails */
+body[data-jpop="1"] .image-container {
+    width: 180px;
+    height: 101px;
+    overflow: hidden;
+    position: relative;
+}
+body[data-jpop="1"] .image-container .title-img {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 8px;
+    height: 36px;
+    background: rgba(0,0,0,0.45);
+    color: #fff;
+    padding: 0 8px;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 1;
+    box-sizing: border-box;
+    pointer-events: none; /* allow drag & drop through the title overlay */
+}
+body[data-jpop="1"] .swal2-popup .icon.mal,
+body[data-jpop="1"] .swal2-popup .icon.animetheme,
+body[data-jpop="1"] .swal2-popup .icon.youtube {
+    display: none !important;
+}
+/* Ensure tierlist headers match J-Pop thumbnail height */
+body[data-jpop="1"] .tierlist .header {
+    min-height: 101px;
+}

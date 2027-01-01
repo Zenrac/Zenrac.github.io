@@ -177,7 +177,8 @@ window.dataTierlists["Fall 2026"] = [
   },
   {
     "title": "Psyren",
-    "img": "https://cdn.myanimelist.net/images/anime/1000/160405.jpg",
+    "img": "https://cdn.myanimelist.net/images/anime/1154/159987.jpg",
+    "previousImageRefs": ["https://cdn.myanimelist.net/images/anime/1000/160405.jpg"],
     "url": "https://myanimelist.net/anime/63098/Psyren",
     "opening_video": "https://files.catbox.moe/qh6doa.mp4",
     "ending_video": "https://files.catbox.moe/5u5j2r.mp4"
@@ -296,7 +297,8 @@ window.dataTierlists["Fall 2026"] = [
   },
   {
     "title": "Tank Chair",
-    "img": "https://cdn.myanimelist.net/images/anime/1195/160543.jpg",
+    "previousImageRefs": ["https://cdn.myanimelist.net/images/anime/1195/160543.jpg"],
+    "img": "https://cdn.myanimelist.net/images/anime/1800/159472.jpg",
     "url": "https://myanimelist.net/anime/63751/Tank_Chair",
     "opening_video": "https://files.catbox.moe/nmimwz.mp4",
     "ending_video": "https://files.catbox.moe/842n4e.mp4"

@@ -648,6 +648,55 @@ function collectTierlistImageRefs(serialized_tierlist) {
 	return refs;
 }
 
+function getImageRefMigrationKey(ref) {
+	const raw = String(ref || '').trim();
+	const match = raw.match(/(?:^|\/)(\d+\/\d+)(?:\.(?:webp|jpe?g))?(\?.*)?$/i);
+	return match ? `${match[1]}${match[2] || ''}` : raw;
+}
+
+function migrateSavedTierlistImageRefs(serialized_tierlist) {
+	const migrations = new Map();
+	const ambiguousRefs = new Set();
+
+	for (const items of Object.values(window.dataTierlists || {})) {
+		for (const item of items || []) {
+			if (!item?.img || !Array.isArray(item.previousImageRefs)) continue;
+			for (const previousRef of item.previousImageRefs) {
+				const key = getImageRefMigrationKey(previousRef);
+				if (!key) continue;
+
+				if (migrations.has(key) && migrations.get(key) !== item.img) {
+					migrations.delete(key);
+					ambiguousRefs.add(key);
+				} else if (!ambiguousRefs.has(key)) {
+					migrations.set(key, item.img);
+				}
+			}
+		}
+	}
+
+	if (migrations.size === 0) return;
+
+	const migrateRef = (ref) => {
+		const currentRef = migrations.get(getImageRefMigrationKey(ref));
+		return currentRef || ref;
+	};
+	const migrateItem = (item) => {
+		if (typeof item === 'string') return migrateRef(item);
+		if (!item || typeof item !== 'object' || typeof item.src !== 'string') return item;
+
+		const src = migrateRef(item.src);
+		return src === item.src ? item : { ...item, src };
+	};
+
+	for (const row of serialized_tierlist.rows || []) {
+		if (Array.isArray(row.imgs)) row.imgs = row.imgs.map(migrateItem);
+	}
+	if (Array.isArray(serialized_tierlist.untiered)) {
+		serialized_tierlist.untiered = serialized_tierlist.untiered.map(migrateItem);
+	}
+}
+
 function importTierlist(file) {
 	let reader = new FileReader();
 	reader.addEventListener('load', (load_evt) => {
@@ -1558,7 +1607,7 @@ function initialize_dropdown_type() {
 
 	dropdown.selectedIndex = 0;
 	dropdownType.selectedIndex = 0;
-	picker._setInputValue(new Date());
+	document.getElementById('seasonPicker').value = dropdown.value;
 
 	for (var season in TYPES) {
 		var option = document.createElement("option");
@@ -2148,6 +2197,7 @@ function load_tierlist(serialized_tierlist, fileName = null, syncSelection = tru
 		}
 	}
 
+	migrateSavedTierlistImageRefs(serialized_tierlist);
     hard_reset_list();
 
 	const allImageRefs = collectTierlistImageRefs(serialized_tierlist);
