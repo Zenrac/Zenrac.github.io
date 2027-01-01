@@ -192,7 +192,7 @@ function customTextCard(name) {
 }
 
 function customYoutubeId(url) {
-	const m = String(url).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+	const m = String(url).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|vi\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
 	return m ? m[1] : '';
 }
 
@@ -1871,7 +1871,11 @@ function create_img_with_src(src, title = "", url = "", op = "", ed = "") {
     if ((title.trim() == "" || url.trim() == "") && selectedAnimeList.length > 0) {
         const srcId = extractImgId(src);
         const srcBaseId = extractImgBaseId(src);
+		const srcVideoId = customYoutubeId(src);
         const anime = selectedAnimeList.find((entry) => {
+			const entryVideoId = customYoutubeId(entry.img) || customYoutubeId(entry.url);
+			if (srcVideoId && entryVideoId) return entryVideoId === srcVideoId;
+
             const entryId = extractImgId(entry.img);
             if (srcId && entryId) return entryId === srcId;
 
